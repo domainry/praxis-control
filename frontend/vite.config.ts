@@ -6,8 +6,8 @@ export default defineConfig({
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: {
     emptyOutDir: true,
-    lib: { entry: "src/index.tsx", formats: ["es"], fileName: () => "praxis-control-module.v0.1.0.js" },
-    outDir: "../internal/httpapi/frontendmodule/assets",
+    lib: { entry: "src/index.tsx", formats: ["es"], fileName: () => "praxis-control-module.v0.5.0.js" },
+    outDir: "../backend/internal/httpapi/frontendmodule/assets",
     rollupOptions: { output: { inlineDynamicImports: true } },
   },
 });

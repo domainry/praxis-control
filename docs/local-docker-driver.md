@@ -6,7 +6,7 @@ The Local Docker Driver is a development-only adapter owned by `praxis-control`.
 
 - `PRAXIS_CONTROL_DEVELOPMENT` must be `true`; production startup rejects `local_docker`.
 - Runtime and Egress Broker images must already exist locally and must be pinned by `sha256` digest. The Driver never falls back to a mutable tag.
-- Every user owns one labeled volume. The `workspaces`, `runtime`, and `home` subpaths are mounted separately. A quota-capable volume driver and an exact byte quota option are mandatory.
+- Every user owns one labeled volume. The `workspaces`, `runtime`, and `home` subpaths are mounted separately. A quota-capable volume driver and an exact byte quota option are mandatory. Provisioning and inspections compare the owner, driver, and the complete set of persisted driver options.
 - Every Runtime gets a dedicated internal Docker network. It has no host gateway, Docker socket, host path, host namespace, device, added capability, or cloud credential environment.
 - The Runtime port is dynamically allocated on `127.0.0.1` only. Connection registration rejects every other host and rejects Local Docker outside development mode.
 - Public HTTPS leaves through the pinned Praxis Egress Broker. Its policy binds a short-lived destination allowlist to the Runtime container IP and rejects IP destinations such as cloud metadata addresses.

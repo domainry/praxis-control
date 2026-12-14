@@ -1,23 +1,21 @@
 # syntax=docker/dockerfile:1.7
-FROM golang:1.27.4-bookworm AS builder
+FROM golang:1.27.5-alpine AS builder
 WORKDIR /build/praxis-control
-COPY go.mod go.sum ./
+COPY backend/go.mod backend/go.sum ./
 RUN go mod download
-COPY cmd ./cmd
-COPY internal ./internal
-RUN mkdir -p /out \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/praxis-control ./cmd/praxis-control
+COPY backend/cmd ./cmd
+COPY backend/internal ./internal
+RUN mkdir -p /out /rootfs/var/lib/praxis-control \
+    && chown 10002:10002 /rootfs/var/lib/praxis-control \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/praxis-control ./cmd/runtime
 
-FROM debian:bookworm-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10002 --shell /usr/sbin/nologin praxis-control \
-    && mkdir -p /var/lib/praxis-control \
-    && chown praxis-control:praxis-control /var/lib/praxis-control
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /rootfs/var/lib /var/lib
 COPY --from=builder /out/praxis-control /usr/local/bin/praxis-control
 WORKDIR /var/lib/praxis-control
+ENV DATABASE_DRIVER=postgres
 USER 10002:10002
 EXPOSE 31900
 ENTRYPOINT ["/usr/local/bin/praxis-control"]
+HEALTHCHECK --interval=10s --timeout=2s --retries=6 CMD ["/usr/local/bin/praxis-control", "--healthcheck", "http://127.0.0.1:31900/ready"]
 

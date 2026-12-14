@@ -1,0 +1,159 @@
+{
+  "schema": "praxis-console-source-module-v1",
+  "module_key": "praxis-control",
+  "owner_service": "praxis-control",
+  "version": "0.5.0",
+  "shell_contract_version": "praxis-console-shell-v1",
+  "frontend_entry": "/praxis/modules/praxis-control/0.5.0/praxis-control-module.v0.5.0.js",
+  "content_digest_sha256": "9c0cf77efef8afb797acc66aad595aab41b24266a78c776daa60cdb734f34b31",
+  "integrity": "sha256-nAz3fv74r7eXrMZqrVlaq0GyQmanjHdtqmDNtzTzSzE=",
+  "routes": [
+    {
+      "path": "/code/resources",
+      "export": "mountPraxisControlResourcesModule",
+      "required_capabilities": [
+        "code.control_resources.read"
+      ]
+    },
+    {
+      "path": "/code/repositories",
+      "export": "mountPraxisControlRepositoriesModule",
+      "required_capabilities": [
+        "code.repositories.read"
+      ]
+    },
+    {
+      "path": "/code/infrastructure",
+      "export": "mountPraxisControlInfrastructureModule",
+      "required_capabilities": [
+        "code.infrastructure.read"
+      ]
+    },
+    {
+      "path": "/code/environments",
+      "export": "mountPraxisControlEnvironmentsModule",
+      "required_capabilities": [
+        "code.environments.read"
+      ]
+    },
+    {
+      "path": "/code/sessions",
+      "export": "mountPraxisControlSessionsModule",
+      "required_capabilities": [
+        "code.sessions.read"
+      ]
+    },
+    {
+      "path": "/code/tool-policy",
+      "export": "mountPraxisControlToolPolicyModule",
+      "required_capabilities": [
+        "code.tool_policy.read"
+      ]
+    }
+  ],
+  "navigation": [
+    {
+      "group": "development",
+      "key": "control-resources",
+      "route": "/code/resources",
+      "icon": "server",
+      "labels": {
+        "en-US": "Resources",
+        "zh-CN": "资源",
+        "ja-JP": "リソース"
+      },
+      "required_capabilities": [
+        "code.control_resources.read"
+      ]
+    },
+    {
+      "group": "development",
+      "key": "control-repositories",
+      "route": "/code/repositories",
+      "icon": "network",
+      "labels": {
+        "en-US": "Repositories",
+        "zh-CN": "代码仓库",
+        "ja-JP": "リポジトリ"
+      },
+      "required_capabilities": [
+        "code.repositories.read"
+      ]
+    },
+    {
+      "group": "development",
+      "key": "control-infrastructure",
+      "route": "/code/infrastructure",
+      "icon": "activity",
+      "labels": {
+        "en-US": "Infrastructure",
+        "zh-CN": "基础设施",
+        "ja-JP": "インフラ"
+      },
+      "required_capabilities": [
+        "code.infrastructure.read"
+      ]
+    },
+    {
+      "group": "development",
+      "key": "control-environments",
+      "route": "/code/environments",
+      "icon": "boxes",
+      "labels": {
+        "en-US": "Environments",
+        "zh-CN": "环境",
+        "ja-JP": "環境"
+      },
+      "required_capabilities": [
+        "code.environments.read"
+      ]
+    },
+    {
+      "group": "development",
+      "key": "control-sessions",
+      "route": "/code/sessions",
+      "icon": "search",
+      "labels": {
+        "en-US": "Sessions",
+        "zh-CN": "会话",
+        "ja-JP": "セッション"
+      },
+      "required_capabilities": [
+        "code.sessions.read"
+      ]
+    },
+    {
+      "group": "security",
+      "key": "tool-policy",
+      "route": "/code/tool-policy",
+      "icon": "shield-check",
+      "labels": {
+        "en-US": "Tool policy",
+        "zh-CN": "工具策略",
+        "ja-JP": "ツールポリシー"
+      },
+      "required_capabilities": [
+        "code.tool_policy.read"
+      ]
+    }
+  ],
+  "api_bindings": [
+    {
+      "audience": "praxis-control",
+      "path_prefixes": [
+        "/api/control-management/v1/"
+      ],
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "browser_session_path": "/api/code/v1/auth"
+    }
+  ],
+  "locales": [
+    "en-US",
+    "zh-CN",
+    "ja-JP"
+  ],
+  "minimum_console_version": "0.1.0"
+}

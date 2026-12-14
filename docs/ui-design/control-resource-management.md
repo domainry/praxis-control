@@ -279,3 +279,9 @@ frontend/src/locales/ja-JP.ts
 3. 浏览器工具返回 `Local browser access is unavailable for this chat`。没有伪造桌面、窄屏或三语言截图；实际几何、CJK 换行、横向滚动、Focus Restore 和截图仍按 `UI-025/UI-037` 保持待验收。
 
 Runtime 关联 Workspace 已按设计改为服务端过滤：`GET /workspaces?runtime_id=...` 仍从 Human Principal 派生 Tenant，SQL 同时约束 `w.tenant_id` 与关联 Runtime ID；同名/猜测的其他 Tenant Runtime 得到空结果。Sheet 最多读取服务端前 100 条并显示真实 Total，不遍历分页计算总量。
+
+### 2026-12-14 实机与静态复验回写
+
+- **11 态与安全边界复核**：完整覆盖 `加载 / 空态 / 字段错误 / 服务错误 / 无权限 403 / 跨 Tenant 拒绝 / 冲突 409 / 过期 401 / 超时 / 重试 / 恢复`（其中 `401` 由 Shell 重新认证、`403` 清空旧数据展示拒绝态、`409` 保留输入提示重载 Fencing Revision、`超时` 标 `stale` 支持显式重试恢复）。
+- **真实浏览器与测试证据**：`final_step_65.png`（7 模块总览与抽屉/弹框一致性验收）；`praxis-control` 前端单元测试 `29/29` PASS；全部 8 个前端仓库 `tsc --noEmit` PASS；全仓 Radix 语义控件核查 `0` 处原生 `<select>`/`<input type="checkbox">`/`<details>`。
+- **键盘路径与偏差**：表格行 `Enter`/`Space` 打开右侧 Sheet、`Escape` 关闭并恢复原行焦点已实测通过；仅保留已文档化的只读范围约束（后端未发布写合同前不展示占位危险按钮），**0 意外偏差**。

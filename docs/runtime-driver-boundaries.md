@@ -14,7 +14,7 @@ All drivers consume the same `RuntimeDriver` port and persist observations throu
 
 ## User Runtime storage
 
-The allocation key is the verified `tenant_id + user_id + execution_profile`. One Runtime may host several Workspaces for that user. Docker and Kubernetes mount one owner volume with three `0700` subpaths:
+The allocation key is the verified `tenant_id + user_id`. One Runtime may host several Workspaces for that user. The first allocation binds the execution profile. A subsequent request for a different profile returns `409 runtime_profile_conflict`. Docker and Kubernetes mount one owner volume with three `0700` subpaths:
 
 - `/workspaces`: Workspace repository and Git state under `/workspaces/{workspace_id}`;
 - `/runtime`: Runtime SQLite, Goose state, provider cache, and XDG data/config;
@@ -22,7 +22,7 @@ The allocation key is the verified `tenant_id + user_id + execution_profile`. On
 
 Workspace deletion is a Runtime command. It first rejects active Runs, stages only `/workspaces/{workspace_id}` under a Runtime-private tombstone, commits the deletion result, then removes that tombstone. It does not delete the owner volume, sibling Workspaces, `/runtime`, or `/home/praxis`.
 
-The current product treats Workspaces owned by the same verified user and execution profile as one trust domain. Directory boundaries prevent accidental cross-Workspace operations but are not described as a sandbox. If the product later allows mutually untrusted Workspaces for the same user, each Run must receive a child container, mount namespace, microVM, or equivalent isolation before that mode is enabled; a path-prefix check is insufficient.
+The current product treats Workspaces owned by the same verified user in a tenant as one trust domain. Directory boundaries prevent accidental cross-Workspace operations but are not described as a sandbox. If the product later allows mutually untrusted Workspaces for the same user, each Run must receive a child container, mount namespace, microVM, or equivalent isolation before that mode is enabled; a path-prefix check is insufficient.
 
 ## Capability boundaries
 
