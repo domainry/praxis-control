@@ -18,13 +18,13 @@ import (
 )
 
 const (
-	ModuleBasePath = "/praxis/modules/praxis-control/0.5.8"
+	ModuleBasePath = "/praxis/modules/praxis-control/0.5.9"
 	manifestPath   = ModuleBasePath + "/module.json"
-	assetName      = "praxis-control-module.v0.5.8.js"
+	assetName      = "praxis-control-module.v0.5.9.js"
 	assetPath      = ModuleBasePath + "/" + assetName
 )
 
-//go:embed assets/module.json assets/praxis-control-module.v0.5.8.js
+//go:embed assets/module.json assets/praxis-control-module.v0.5.9.js
 var distribution embed.FS
 
 type descriptor struct {
@@ -110,7 +110,7 @@ func validateDescriptor(value descriptor, asset []byte) error {
 	sessionCapabilities := []string{"code.sessions.read"}
 	toolPolicyCapabilities := []string{"code.tool_policy.read"}
 	if value.Schema != "praxis-console-source-module-v1" || value.ModuleKey != "praxis-control" || value.OwnerService != "praxis-control" ||
-		value.Version != "0.5.8" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
+		value.Version != "0.5.9" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
 		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 6 ||
 		!exactRoute(value.Routes[0], "/code/resources", "mountPraxisControlResourcesModule", resourceCapabilities) ||
 		!exactRoute(value.Routes[1], "/code/repositories", "mountPraxisControlRepositoriesModule", repositoryCapabilities) ||

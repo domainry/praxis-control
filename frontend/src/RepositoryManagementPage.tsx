@@ -208,33 +208,232 @@ function RepositoryPagination<T, Q extends { page: number; pageSize: number }>({
   return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery((current) => ({ ...current, page: 1, pageSize: Number(event.target.value) }))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page - 1 }))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page + 1 }))}>{t.text("next")}</Button></div></footer>;
 }
 
+type RemoteRepo = { path: string; defaultBranch: string; isPrivate: boolean; description?: string };
+
+async function fetchRemoteRepositories(provider: GitProvider, origin: string, token: string): Promise<RemoteRepo[]> {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  if (provider === "github") {
+    const apiBase = cleanOrigin === "https://github.com" ? "https://api.github.com" : `${cleanOrigin}/api/v3`;
+    const res = await fetch(`${apiBase}/user/repos?per_page=100&sort=updated`, {
+      headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+    const data = await res.json() as Array<{ full_name?: string; default_branch?: string; private?: boolean; description?: string }>;
+    return data.filter((r) => r.full_name).map((r) => ({
+      path: r.full_name!,
+      defaultBranch: r.default_branch || "main",
+      isPrivate: Boolean(r.private),
+      description: r.description || undefined,
+    }));
+  }
+  if (provider === "gitlab") {
+    const res = await fetch(`${cleanOrigin}/api/v4/projects?membership=true&per_page=100&order_by=updated_at`, {
+      headers: { Accept: "application/json", "PRIVATE-TOKEN": token },
+    });
+    if (!res.ok) throw new Error(`GitLab API HTTP ${res.status}`);
+    const data = await res.json() as Array<{ path_with_namespace?: string; default_branch?: string; visibility?: string; description?: string }>;
+    return data.filter((r) => r.path_with_namespace).map((r) => ({
+      path: r.path_with_namespace!,
+      defaultBranch: r.default_branch || "main",
+      isPrivate: r.visibility !== "public",
+      description: r.description || undefined,
+    }));
+  }
+  if (provider === "gitea") {
+    const res = await fetch(`${cleanOrigin}/api/v1/user/repos?limit=100`, {
+      headers: { Accept: "application/json", Authorization: `token ${token}` },
+    });
+    if (!res.ok) throw new Error(`Gitea API HTTP ${res.status}`);
+    const data = await res.json() as Array<{ full_name?: string; default_branch?: string; private?: boolean; description?: string }>;
+    return data.filter((r) => r.full_name).map((r) => ({
+      path: r.full_name!,
+      defaultBranch: r.default_branch || "main",
+      isPrivate: Boolean(r.private),
+      description: r.description || undefined,
+    }));
+  }
+  return [];
+}
+
+function slugId(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9._:-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120) || `repo-${Date.now()}`;
+}
+
 function CreateConnectionDialog({ open, host, t, close, complete }: { open: boolean; host: PraxisControlHost; t: Translator; close(): void; complete(): void }) {
+  const canQuickSecret = Boolean(host.provisionSecretGrant);
+  const [mode, setMode] = useState<"quick" | "existing">(canQuickSecret ? "quick" : "existing");
   const [draft, setDraft] = useState({ connectionId: "", provider: "github" as GitProvider, upstreamOrigin: "https://github.com", credentialSecretId: "", credentialGrantId: "", active: true });
-  const [submitting, setSubmitting] = useState(false); const [error, setError] = useState<ApiFailure>();
-  function clearDraft() { setDraft({ connectionId: "", provider: "github", upstreamOrigin: "https://github.com", credentialSecretId: "", credentialGrantId: "", active: true }); }
+  const [token, setToken] = useState("");
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverError, setDiscoverError] = useState<string>();
+  const [repos, setRepos] = useState<RemoteRepo[]>([]);
+  const [repoSearch, setRepoSearch] = useState("");
+  const [selectedRepos, setSelectedRepos] = useState<Set<string>>(() => new Set());
+  const [bindAccess, setBindAccess] = useState<RepositoryAccess>("read_write");
+  const [submitting, setSubmitting] = useState(false);
+  const [statusNote, setStatusNote] = useState<string>();
+  const [error, setError] = useState<ApiFailure>();
+
+  function clearDraft() {
+    setDraft({ connectionId: "", provider: "github", upstreamOrigin: "https://github.com", credentialSecretId: "", credentialGrantId: "", active: true });
+    setToken("");
+    setRepos([]);
+    setRepoSearch("");
+    setSelectedRepos(new Set());
+    setDiscoverError(undefined);
+    setStatusNote(undefined);
+  }
   function dismiss() { if (!submitting) { clearDraft(); setError(undefined); close(); } }
   function changeOpen(next: boolean) { if (!next) dismiss(); }
-  async function submit(event: React.FormEvent) {
-    event.preventDefault(); setSubmitting(true); setError(undefined);
-    try { await createGitConnection(host, draft, createRepositoryIdempotencyKey("connection")); clearDraft(); complete(); }
-    catch (value) { setError(value instanceof ApiFailure ? value : new ApiFailure(503, "request_failed")); }
-    finally { setSubmitting(false); }
+
+  async function discoverRepos() {
+    if (!token.trim() || draft.provider === "public") return;
+    setDiscovering(true);
+    setDiscoverError(undefined);
+    try {
+      const list = await fetchRemoteRepositories(draft.provider, draft.upstreamOrigin, token.trim());
+      setRepos(list);
+      if (!draft.connectionId.trim()) {
+        const owner = list[0]?.path.split("/")[0] || "main";
+        setDraft((cur) => ({ ...cur, connectionId: slugId(`${cur.provider}-${owner}`) }));
+      }
+      if (list.length === 0) setDiscoverError("Token 验证成功，但未发现可见仓库。");
+    } catch (err) {
+      setDiscoverError(`拉取失败：${err instanceof Error ? err.message : String(err)}（仍可直接保存连接）`);
+    } finally {
+      setDiscovering(false);
+    }
   }
+
+  function toggleRepo(path: string) {
+    setSelectedRepos((cur) => {
+      const next = new Set(cur);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError(undefined);
+    setStatusNote(undefined);
+    try {
+      const connId = draft.connectionId.trim() || slugId(`${draft.provider}-${Date.now().toString(36)}`);
+      let secretId = draft.credentialSecretId.trim();
+      let grantId = draft.credentialGrantId.trim();
+      if (draft.provider !== "public" && mode === "quick" && host.provisionSecretGrant) {
+        if (!token.trim()) {
+          setDiscoverError("请粘贴 Personal Access Token");
+          setSubmitting(false);
+          return;
+        }
+        setStatusNote("正在自动托管加密密钥与授权...");
+        const provisioned = await host.provisionSecretGrant({
+          name: `git-${connId}`,
+          kind: "bearer_token",
+          secretValue: token.trim(),
+          purpose: "git_repository",
+          connectionKey: connId,
+          routeKey: connId,
+        });
+        secretId = provisioned.secretId;
+        grantId = provisioned.grantId;
+      }
+      setStatusNote("正在创建 Git 连接...");
+      await createGitConnection(host, {
+        ...draft,
+        connectionId: connId,
+        credentialSecretId: draft.provider === "public" ? "" : secretId,
+        credentialGrantId: draft.provider === "public" ? "" : grantId,
+      }, createRepositoryIdempotencyKey("connection"));
+
+      const toBind = repos.filter((r) => selectedRepos.has(r.path));
+      if (toBind.length > 0) {
+        setStatusNote(`正在自动绑定 ${toBind.length} 个仓库...`);
+        for (const repo of toBind) {
+          await createRepositoryBinding(host, {
+            repositoryBindingId: slugId(`${connId}-${repo.path.replace("/", "-")}`),
+            connectionId: connId,
+            repositoryPath: repo.path,
+            defaultBranch: repo.defaultBranch || "main",
+            access: bindAccess,
+            active: true,
+          }, createRepositoryIdempotencyKey("binding"));
+        }
+      }
+      clearDraft();
+      complete();
+    } catch (value) {
+      setError(value instanceof ApiFailure ? value : new ApiFailure(503, "request_failed"));
+    } finally {
+      setSubmitting(false);
+      setStatusNote(undefined);
+    }
+  }
+
+  const filteredRepos = useMemo(() => {
+    const q = repoSearch.trim().toLowerCase();
+    return q ? repos.filter((r) => r.path.toLowerCase().includes(q) || (r.description ?? "").toLowerCase().includes(q)) : repos;
+  }, [repos, repoSearch]);
+
   return <Dialog open={open} onOpenChange={changeOpen}><DialogContent title={t.text("newConnectionTitle")} description={t.text("newConnectionDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
-    <Field label={t.text("connectionId")} help={t.text("connectionIdHelp")} htmlFor="pc-new-connection-id"><Input id="pc-new-connection-id" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.connectionId} onChange={(event) => setDraft({ ...draft, connectionId: event.target.value })} /></Field>
+    {canQuickSecret && draft.provider !== "public" ? (
+      <div style={{ display: "flex", gap: "8px", marginBottom: "4px" }}>
+        <Button type="button" variant={mode === "quick" ? "primary" : "ghost"} onClick={() => setMode("quick")}>一步快速连接（推荐）</Button>
+        <Button type="button" variant={mode === "existing" ? "primary" : "ghost"} onClick={() => setMode("existing")}>选择已有密钥</Button>
+      </div>
+    ) : null}
     <Field label={t.text("provider")} help={draft.provider === "public" ? t.text("publicConnectionHelp") : undefined} htmlFor="pc-new-provider"><Select id="pc-new-provider" value={draft.provider} onChange={(event) => { const provider = event.target.value as GitProvider; const defaults = { github: "https://github.com", gitlab: "https://gitlab.com", gitea: "", public: "" };
       const standard = !draft.upstreamOrigin || draft.upstreamOrigin === defaults[draft.provider];
-      setDraft({ ...draft, provider, upstreamOrigin: standard ? defaults[provider] : draft.upstreamOrigin, credentialSecretId: "", credentialGrantId: "" }); }}>{(["github", "gitlab", "gitea", "public"] as GitProvider[]).map((value) => <SelectOption value={value} key={value}>{t.text(value)}</SelectOption>)}</Select></Field>
+      setDraft({ ...draft, provider, upstreamOrigin: standard ? defaults[provider] : draft.upstreamOrigin, credentialSecretId: "", credentialGrantId: "" }); setRepos([]); setSelectedRepos(new Set()); }}>{(["github", "gitlab", "gitea", "public"] as GitProvider[]).map((value) => <SelectOption value={value} key={value}>{t.text(value)}</SelectOption>)}</Select></Field>
     <Field label={t.text("upstreamOrigin")} help={t.text("upstreamOriginHelp")} htmlFor="pc-new-origin"><Input id="pc-new-origin" required type="url" maxLength={1024} autoComplete="off" spellCheck={false} value={draft.upstreamOrigin} onChange={(event) => setDraft({ ...draft, upstreamOrigin: event.target.value })} /></Field>
-    {draft.provider !== "public" ? <>
+    <Field label={t.text("connectionId")} help={t.text("connectionIdHelp")} htmlFor="pc-new-connection-id"><Input id="pc-new-connection-id" placeholder="留空将自动生成，如 github-org" maxLength={191} autoComplete="off" spellCheck={false} value={draft.connectionId} onChange={(event) => setDraft({ ...draft, connectionId: event.target.value })} /></Field>
+    {draft.provider !== "public" && mode === "quick" && canQuickSecret ? (
+      <>
+        <Field label="访问令牌 (PAT Token)" help="粘贴 GitHub / GitLab / Gitea Token，将自动加密托管到组织密钥并签发授权" htmlFor="pc-quick-git-token">
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <Input id="pc-quick-git-token" type="password" autoComplete="new-password" placeholder="ghp_... / glpat-..." value={token} onChange={(event) => setToken(event.target.value)} />
+            <Button type="button" disabled={discovering || !token.trim() || !draft.upstreamOrigin.trim()} onClick={() => { void discoverRepos(); }}>
+              {discovering ? "拉取中..." : "拉取仓库"}
+            </Button>
+          </div>
+        </Field>
+        {discoverError ? <p className="pc-inline-error" role="status">{discoverError}</p> : null}
+        {repos.length > 0 ? (
+          <div style={{ border: "1px solid #e2e8f0", borderRadius: "8px", padding: "10px", display: "grid", gap: "8px", background: "#f8fafc" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <strong style={{ fontSize: "13px" }}>已发现 {repos.length} 个仓库（已选 {selectedRepos.size} 个一键绑定）</strong>
+              <Select aria-label="默认权限" value={bindAccess} onChange={(event) => setBindAccess(event.target.value as RepositoryAccess)}>
+                <SelectOption value="read_write">读写 (read_write)</SelectOption>
+                <SelectOption value="read_only">只读 (read_only)</SelectOption>
+              </Select>
+            </div>
+            <Input type="search" placeholder="搜索仓库名..." value={repoSearch} onChange={(event) => setRepoSearch(event.target.value)} />
+            <div style={{ maxHeight: "180px", overflowY: "auto", display: "grid", gap: "4px", background: "#fff", borderRadius: "6px", padding: "6px", border: "1px solid #e2e8f0" }}>
+              {filteredRepos.map((repo) => (
+                <label key={repo.path} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "4px 6px", borderRadius: "6px", cursor: "pointer", fontSize: "13px" }}>
+                  <input type="checkbox" checked={selectedRepos.has(repo.path)} onChange={() => toggleRepo(repo.path)} />
+                  <span style={{ fontWeight: 500, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{repo.path}</span>
+                  <small style={{ color: "#64748b" }}>{repo.defaultBranch}</small>
+                  <Badge tone={repo.isPrivate ? "neutral" : "success"}>{repo.isPrivate ? "私有" : "公开"}</Badge>
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </>
+    ) : draft.provider !== "public" ? <>
       <Field label={t.text("credentialSecretId")} help={t.text("credentialReferenceHelp")} htmlFor="pc-new-secret">{host.choices?.gitSecrets ? <praxis-choice config={{ inputId: "pc-new-secret", label: t.text("credentialSecretId"), value: draft.credentialSecretId, required: true, custom: true,
         load: host.choices.gitSecrets, onPick: credentialSecretId => setDraft({ ...draft, credentialSecretId, credentialGrantId: "" }) }} /> : <Input id="pc-new-secret" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.credentialSecretId} onChange={(event) => setDraft({ ...draft, credentialSecretId: event.target.value })} />}</Field>
       <Field label={t.text("credentialGrantId")} help={t.text("credentialReferenceHelp")} htmlFor="pc-new-grant">{host.choices?.gitGrants ? <praxis-choice config={{ inputId: "pc-new-grant", label: t.text("credentialGrantId"), value: draft.credentialGrantId, required: true, custom: true,
         load: host.choices.gitGrants, parent: draft.credentialSecretId, disabled: !draft.credentialSecretId, onPick: credentialGrantId => setDraft({ ...draft, credentialGrantId }) }} /> : <Input id="pc-new-grant" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.credentialGrantId} onChange={(event) => setDraft({ ...draft, credentialGrantId: event.target.value })} />}</Field>
     </> : null}
     <div className="pc-checkbox"><Checkbox id="pc-new-connection-active" checked={draft.active} onCheckedChange={(active) => setDraft({ ...draft, active })} /><span className="praxis-title"><label htmlFor="pc-new-connection-active"><strong>{t.text("enableConnection")}</strong></label><praxis-tip label={t.text("enableConnection")} text={t.text("enableConnectionHelp")} /></span></div>
+    {statusNote ? <p role="status" style={{ fontSize: "12.5px", color: "#2563eb", margin: 0 }}>{statusNote}</p> : null}
     {error ? <p className="pc-inline-error" role="alert">{repositoryMutationFailure(error, t)}</p> : null}
-    <div className="pc-dialog__actions"><Button type="button" onClick={dismiss} disabled={submitting}>{t.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting}>{t.text(submitting ? "savingRepository" : "createConnection")}</Button></div>
+    <div className="pc-dialog__actions"><Button type="button" onClick={dismiss} disabled={submitting}>{t.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting}>{submitting ? t.text("savingRepository") : selectedRepos.size > 0 ? `连接并绑定 (${selectedRepos.size})` : t.text("createConnection")}</Button></div>
   </form></DialogContent></Dialog>;
 }
 

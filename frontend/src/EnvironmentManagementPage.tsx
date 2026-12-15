@@ -207,6 +207,13 @@ function CreateEnvironmentDialog({ open, initialBlueprintKey, host, blueprints, 
   </form></DialogContent></Dialog>;
 }
 
+const blueprintPresets = [
+  { key: "nodejs", label: "Node.js / TS", blueprintId: "bp-nodejs-dev", displayName: "Node.js 标准开发环境", executionProfile: "standard", workspaceDiskGiB: 20, codingAgentProvider: "codex-acp", codingAgentMode: "smart_approve" as CodingAgentMode },
+  { key: "python", label: "Python / AI", blueprintId: "bp-python-ai", displayName: "Python / AI 研发环境", executionProfile: "standard", workspaceDiskGiB: 40, codingAgentProvider: "codex-acp", codingAgentMode: "smart_approve" as CodingAgentMode },
+  { key: "go", label: "Go 后端", blueprintId: "bp-go-backend", displayName: "Go 微服务研发环境", executionProfile: "standard", workspaceDiskGiB: 20, codingAgentProvider: "codex-acp", codingAgentMode: "smart_approve" as CodingAgentMode },
+  { key: "fullstack", label: "全栈开发", blueprintId: "bp-fullstack", displayName: "全栈研发环境", executionProfile: "standard", workspaceDiskGiB: 50, codingAgentProvider: "codex-acp", codingAgentMode: "auto" as CodingAgentMode },
+];
+
 function PublishBlueprintDialog({ open, host, t, close, complete }: { open: boolean; host: PraxisControlHost; t: Translator; close(): void; complete(): void }) {
   const empty = { blueprintId: "", version: 1, displayName: "", repositoryBindingId: "", executionProfile: "standard", workspaceDiskGiB: 20, codingAgentProvider: "codex-acp", codingAgentMode: "smart_approve" as CodingAgentMode, requestedModelId: "" };
   const [draft, setDraft] = useState(empty); const [submitting, setSubmitting] = useState(false); const [error, setError] = useState<ApiFailure>();
@@ -218,6 +225,14 @@ function PublishBlueprintDialog({ open, host, t, close, complete }: { open: bool
     finally { setSubmitting(false); }
   }
   return <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}><DialogContent title={t.text("publishBlueprintTitle")} description={t.text("publishBlueprintDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", marginBottom: "4px" }}>
+      <span style={{ fontSize: "12px", color: "#64748b" }}>快速预设：</span>
+      {blueprintPresets.map((preset) => (
+        <Button key={preset.key} type="button" variant="ghost" onClick={() => setDraft((cur) => ({ ...cur, blueprintId: preset.blueprintId, displayName: preset.displayName, executionProfile: preset.executionProfile, workspaceDiskGiB: preset.workspaceDiskGiB, codingAgentProvider: preset.codingAgentProvider, codingAgentMode: preset.codingAgentMode }))}>
+          {preset.label}
+        </Button>
+      ))}
+    </div>
     <div className="pc-form-section"><span className="praxis-title"><h2>{t.text("blueprintIdentity")}</h2><praxis-tip label={t.text("blueprintIdentity")} text={t.text("immutableBlueprintWarning")} /></span><Field label={t.text("blueprintId")} help={t.text("stableIdHelp")} htmlFor="pc-blueprint-id"><Input id="pc-blueprint-id" required maxLength={191} autoComplete="off" value={draft.blueprintId} onChange={(event) => setDraft({ ...draft, blueprintId: event.target.value })} /></Field><Field label={t.text("version")} help={t.text("immutableVersionHelp")} htmlFor="pc-blueprint-version"><Input id="pc-blueprint-version" required type="number" min="1" step="1" value={draft.version} onChange={(event) => setDraft({ ...draft, version: Number(event.target.value) })} /></Field><Field label={t.text("displayName")} htmlFor="pc-blueprint-name"><Input id="pc-blueprint-name" required maxLength={128} value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field></div>
     <div className="pc-form-section"><h2>{t.text("repositoryAndRuntime")}</h2><Field label={t.text("repositoryBindingId")} htmlFor="pc-blueprint-binding">{host.hasCapability(controlRepositoryReadCapability) ? <praxis-choice config={{ inputId: "pc-blueprint-binding", label: t.text("repositoryBindingId"), value: draft.repositoryBindingId,
       load: signal => bindingOptions(host, signal), required: true, onPick: repositoryBindingId => setDraft({ ...draft, repositoryBindingId }) }} /> : <Input id="pc-blueprint-binding" required maxLength={191} value={draft.repositoryBindingId} onChange={(event) => setDraft({ ...draft, repositoryBindingId: event.target.value })} />}</Field><Field label={t.text("executionProfile")} htmlFor="pc-blueprint-profile"><praxis-choice config={{ inputId: "pc-blueprint-profile", label: t.text("executionProfile"), value: draft.executionProfile, custom: true, load: async signal => distinct(["standard", ...(await profileChoices(host, signal)).map(item => item.value)]), required: true, onPick: executionProfile => setDraft({ ...draft, executionProfile }) }} /></Field><Field label={t.text("workspaceDiskGiB")} htmlFor="pc-blueprint-disk"><Input id="pc-blueprint-disk" required type="number" min="1" step="1" value={draft.workspaceDiskGiB} onChange={(event) => setDraft({ ...draft, workspaceDiskGiB: Number(event.target.value) })} /></Field></div>
