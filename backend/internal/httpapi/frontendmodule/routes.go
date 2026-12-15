@@ -124,7 +124,7 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		!exactNavigation(value.Navigation[2], "development", "control-infrastructure", "/code/infrastructure", "activity", map[string]string{"en-US": "Infrastructure", "zh-CN": "基础设施", "ja-JP": "インフラ"}, infrastructureCapabilities) ||
 		!exactNavigation(value.Navigation[3], "development", "control-environments", "/code/environments", "boxes", map[string]string{"en-US": "Environments", "zh-CN": "环境", "ja-JP": "環境"}, environmentCapabilities) ||
 		!exactNavigation(value.Navigation[4], "development", "control-sessions", "/code/sessions", "search", map[string]string{"en-US": "Sessions", "zh-CN": "会话", "ja-JP": "セッション"}, sessionCapabilities) ||
-		!exactNavigation(value.Navigation[5], "security", "tool-policy", "/code/tool-policy", "shield-check", map[string]string{"en-US": "Tool policy", "zh-CN": "工具策略", "ja-JP": "ツールポリシー"}, toolPolicyCapabilities) ||
+		!exactNavigation(value.Navigation[5], "security", "tool-policy", "/code/tool-policy", "shield-check", map[string]string{"en-US": "Tool policy", "zh-CN": "工具审批规则", "ja-JP": "ツールポリシー"}, toolPolicyCapabilities) ||
 		len(value.APIBindings) != 1 || value.APIBindings[0].Audience != "praxis-control" ||
 		!exactStrings(value.APIBindings[0].PathPrefixes, []string{"/api/control-management/v1/"}) ||
 		!exactStrings(value.APIBindings[0].Methods, []string{"GET", "POST"}) || value.APIBindings[0].BrowserSessionPath != "/api/code/v1/auth" ||
