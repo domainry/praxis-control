@@ -9,7 +9,7 @@ import { ToolPolicyPage } from "./ToolPolicyPage";
 import { assertHost, controlCapability, controlEnvironmentReadCapability, controlInfrastructureReadCapability, controlRepositoryReadCapability, controlSessionReadCapability, type MountedPraxisControlModule, type PraxisControlHost } from "./contracts";
 import styles from "./styles.css?inline";
 
-const styleMarker = "praxis-control-module-v0.5.9";
+const styleMarker = "praxis-control-module-v0.5.10";
 let mountCount = 0;
 type Mount = (container: HTMLElement, host: PraxisControlHost) => MountedPraxisControlModule;
 type SourceModuleRegistration = { moduleKey: string; ownerService: string; version: string; exports: Record<string, Mount> };
@@ -50,5 +50,5 @@ function mountPage(container: HTMLElement, host: PraxisControlHost, capability: 
 }
 
 function ensureStyles() { if (document.querySelector(`style[data-praxis-module="${styleMarker}"]`)) return; const element = document.createElement("style"); element.dataset.praxisModule = styleMarker; element.textContent = styles; document.head.append(element); }
-window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register({ moduleKey: "praxis-control", ownerService: "praxis-control", version: "0.5.9", exports: { mountPraxisControlResourcesModule, mountPraxisControlRepositoriesModule, mountPraxisControlInfrastructureModule, mountPraxisControlEnvironmentsModule, mountPraxisControlSessionsModule, mountPraxisControlToolPolicyModule } });
+window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register({ moduleKey: "praxis-control", ownerService: "praxis-control", version: "0.5.10", exports: { mountPraxisControlResourcesModule, mountPraxisControlRepositoriesModule, mountPraxisControlInfrastructureModule, mountPraxisControlEnvironmentsModule, mountPraxisControlSessionsModule, mountPraxisControlToolPolicyModule } });
 export type { MountedPraxisControlModule, PraxisControlHost } from "./contracts";

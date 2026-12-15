@@ -5,12 +5,12 @@ import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Checkbox, Dialog, DialogContent, Field, Input, RowActions, Select, SelectOption, SheetContent } from "./components/ui";
 import {
-  ApiFailure, createGitConnection, createRepositoryBinding, createRepositoryIdempotencyKey, listGitConnections, listRepositoryBindings,
+  ApiFailure, createEnvironment, createEnvironmentBlueprint, createEnvironmentIdempotencyKey, createGitConnection, createRepositoryBinding, createRepositoryIdempotencyKey, listGitConnections, listRepositoryBindings,
   type ActiveFilter, type GitConnectionItem, type GitConnectionQuery, type GitConnectionSortField, type GitProvider, type Page,
   type RepositoryAccess, type RepositoryBindingItem, type RepositoryBindingQuery, type RepositoryBindingSortField,
 } from "./project-client";
 import {
-  controlRepositoryBindingManageCapability, controlRepositoryConnectionManageCapability, type PraxisControlHost,
+  controlEnvironmentBlueprintManageCapability, controlEnvironmentManageCapability, controlRepositoryBindingManageCapability, controlRepositoryConnectionManageCapability, type PraxisControlHost,
 } from "./contracts";
 import { translator, type Translator } from "./i18n";
 
@@ -38,7 +38,8 @@ export function RepositoryManagementPage({ host }: { host: PraxisControlHost }) 
   const [connectionDialog, setConnectionDialog] = useState(false);
   const [bindingDialog, setBindingDialog] = useState(false);
   const [initialBindingConnectionId, setInitialBindingConnectionId] = useState<string>();
-  const [success, setSuccess] = useState<"connection" | "binding">();
+  const [success, setSuccess] = useState<"connection" | "binding" | string>();
+  const [quickEnvBusy, setQuickEnvBusy] = useState<string>();
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -61,6 +62,39 @@ export function RepositoryManagementPage({ host }: { host: PraxisControlHost }) 
 
   const canCreateConnection = host.hasCapability(controlRepositoryConnectionManageCapability);
   const canCreateBinding = host.hasCapability(controlRepositoryBindingManageCapability);
+  const canQuickEnv = host.hasCapability(controlEnvironmentBlueprintManageCapability) && host.hasCapability(controlEnvironmentManageCapability);
+
+  async function quickCreateEnvironment(binding: RepositoryBindingItem) {
+    setQuickEnvBusy(binding.repositoryBindingId);
+    try {
+      const base = slugId(binding.repositoryPath.replace("/", "-"));
+      const ts = Date.now().toString(36).slice(-4);
+      const blueprintId = `bp-${base}-${ts}`.slice(0, 120);
+      const environmentId = `env-${base}-${ts}`.slice(0, 120);
+      await createEnvironmentBlueprint(host, {
+        blueprintId,
+        version: 1,
+        displayName: `${binding.repositoryPath} 开发蓝图`,
+        repositoryBindingId: binding.repositoryBindingId,
+        executionProfile: "standard",
+        workspaceDiskBytes: 20 * 1024 ** 3,
+        codingAgentProvider: "codex-acp",
+        codingAgentMode: "smart_approve",
+        requestedModelId: "",
+      }, createEnvironmentIdempotencyKey("blueprint"));
+      await createEnvironment(host, {
+        environmentId,
+        displayName: `${binding.repositoryPath} 研发环境`,
+        blueprintId,
+        blueprintVersion: 1,
+      }, createEnvironmentIdempotencyKey("environment"));
+      setSuccess(`已为 ${binding.repositoryPath} 一键创建蓝图 (${blueprintId}) 与研发环境 (${environmentId})，可前往「环境」页查看。`);
+    } catch {
+      setSuccess(`一键创建环境失败，请确认已配置可用节点或前往「环境」页手动创建。`);
+    } finally {
+      setQuickEnvBusy(undefined);
+    }
+  }
   const activeState = tab === "connections" ? connectionState : bindingState;
 
   function switchTab(next: RepositoryTab) {
@@ -94,7 +128,7 @@ export function RepositoryManagementPage({ host }: { host: PraxisControlHost }) 
         help={t.text("repositoryBoundary")} scope={t.text("repositoryBoundaryDescription")} />
       <Button onClick={() => setAttempt((value) => value + 1)} disabled={activeState.loading}><RefreshCw aria-hidden="true" size={15} />{t.text("refresh")}</Button>
     </header>
-    {success ? <p className="pc-success" role="status">{t.text(success === "connection" ? "connectionCreated" : "bindingCreated")}</p> : null}
+    {success ? <p className="pc-success" role="status">{success === "connection" ? t.text("connectionCreated") : success === "binding" ? t.text("bindingCreated") : success}</p> : null}
     <div data-praxis-tabs role="tablist" aria-label={t.text("repositoryTitle")}>
       <Button variant="ghost" role="tab" id="repository-connections" aria-controls="repository-panel" tabIndex={tab === "connections" ? 0 : -1} aria-selected={tab === "connections"} onClick={() => switchTab("connections")}>{t.text("connections")}</Button>
       <Button variant="ghost" role="tab" id="repository-bindings" aria-controls="repository-panel" tabIndex={tab === "bindings" ? 0 : -1} aria-selected={tab === "bindings"} onClick={() => switchTab("bindings")}>{t.text("bindings")}</Button>
@@ -106,7 +140,7 @@ export function RepositoryManagementPage({ host }: { host: PraxisControlHost }) 
         <RepositoryPagination state={connectionState} query={connectionQuery} setQuery={setConnectionQuery} t={t} />
       </> : <>
         <BindingToolbar host={host} draft={bindingDraft} setDraft={setBindingDraft} query={bindingQuery} setQuery={setBindingQuery} apply={applyBindingFilters} clear={() => { setBindingDraft(emptyBindingDraft); setBindingQuery((current) => ({ ...current, page: 1, connectionId: undefined, access: undefined, active: undefined })); }} canCreate={canCreateBinding} create={() => { setInitialBindingConnectionId(undefined); setBindingDialog(true); }} t={t} />
-        <BindingTable state={bindingState} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedBinding} />
+        <BindingTable state={bindingState} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedBinding} canQuickEnv={canQuickEnv} quickEnvBusy={quickEnvBusy} onQuickEnv={(b) => { void quickCreateEnvironment(b); }} />
         <RepositoryPagination state={bindingState} query={bindingQuery} setQuery={setBindingQuery} t={t} />
       </>}
     </section>
@@ -166,7 +200,7 @@ function ConnectionTable({ state, t, retry, select, canCreateBinding, bindConnec
   return <RepositoryTable state={state} columns={columns} t={t} retry={retry} empty={t.text("emptyConnections")} loading={t.text("loadingConnections")} rowId={(value) => value.connectionId} select={select} mobile={(value) => <><div><ActiveBadge active={value.active} t={t} /><strong>{value.connectionId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{t.text(value.provider)} · {value.upstreamOrigin}</span><small>{t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }
 
-function BindingTable({ state, t, retry, select }: { state: LoadState<RepositoryBindingItem>; t: Translator; retry(): void; select(value: RepositoryBindingItem): void }) {
+function BindingTable({ state, t, retry, select, canQuickEnv, quickEnvBusy, onQuickEnv }: { state: LoadState<RepositoryBindingItem>; t: Translator; retry(): void; select(value: RepositoryBindingItem): void; canQuickEnv: boolean; quickEnvBusy?: string; onQuickEnv(value: RepositoryBindingItem): void }) {
   const columns = useMemo<Array<ColumnDef<RepositoryBindingItem>>>(() => [
     { id: "repository", header: t.text("repositoryPath"), cell: ({ row }) => <PrimaryCell primary={row.original.repositoryPath} secondary={row.original.repositoryBindingId} /> },
     { id: "connection", header: t.text("connectionId"), cell: ({ row }) => <code>{row.original.connectionId}</code> },
@@ -174,7 +208,19 @@ function BindingTable({ state, t, retry, select }: { state: LoadState<Repository
     { id: "access", header: t.text("access"), cell: ({ row }) => <Badge tone={row.original.access === "read_write" ? "warning" : "neutral"}>{t.text(row.original.access)}</Badge> },
     { id: "status", header: t.text("status"), cell: ({ row }) => <ActiveBadge active={row.original.active} t={t} /> },
     { id: "updated", header: t.text("updated"), cell: ({ row }) => <time dateTime={new Date(row.original.updatedAtMilliseconds).toISOString()}>{t.dateTime(row.original.updatedAtMilliseconds)}</time> },
-  ], [select, t]);
+    ...(canQuickEnv ? [{
+      id: "actions",
+      header: t.text("actions"),
+      cell: ({ row }: { row: { original: RepositoryBindingItem } }) => <RowActions moreLabel={t.text("moreActions")} actions={[
+        ...(row.original.active ? [{
+          key: "quick-env",
+          label: quickEnvBusy === row.original.repositoryBindingId ? "创建中..." : "一键建环境",
+          disabled: Boolean(quickEnvBusy),
+          onClick: () => onQuickEnv(row.original),
+        }] : []),
+      ]} />,
+    }] : []),
+  ], [canQuickEnv, onQuickEnv, quickEnvBusy, select, t]);
   return <RepositoryTable state={state} columns={columns} t={t} retry={retry} empty={t.text("emptyBindings")} loading={t.text("loadingBindings")} rowId={(value) => value.repositoryBindingId} select={select} mobile={(value) => <><div><ActiveBadge active={value.active} t={t} /><strong>{value.repositoryPath}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{value.connectionId} · {t.text(value.access)}</span><small>{t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }
 
