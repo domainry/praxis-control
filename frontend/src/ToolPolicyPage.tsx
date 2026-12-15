@@ -94,11 +94,19 @@ function RuleTable({ rules, t, select, canManage, edit }: { rules: ToolPolicyRul
       ...(canManage ? [{ key: "edit", label: t.text("edit"), onClick: edit }] : []),
     ]} /> },
   ], [canManage, edit, select, t]);
-  const table = useReactTable({ data: rules, columns, getCoreRowModel: getCoreRowModel() });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const pages = Math.max(1, Math.ceil(rules.length / pageSize));
+  const safePage = Math.min(page, pages);
+  const pageRules = useMemo(() => rules.slice((safePage - 1) * pageSize, safePage * pageSize), [rules, safePage, pageSize]);
+  const start = rules.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const end = Math.min(rules.length, safePage * pageSize);
+  const table = useReactTable({ data: pageRules, columns, getCoreRowModel: getCoreRowModel() });
   return <div className="pc-policy-rules"><header><span className="praxis-title"><h2>{t.text("rules")}</h2><praxis-tip label={t.text("rules")} text={t.text("rulePrecedence")} /></span><span>{t.text("ruleTotal", { total: t.number(rules.length) })}</span></header>
     {rules.length === 0 ? <EmptyResults>{t.text("emptyRules")}</EmptyResults> : <>
       <div className="pc-table-boundary"><table className="pc-table pc-policy-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.ruleId} tabIndex={0} onClick={() => select(row.original)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(row.original); } }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table></div>
-      <div className="pc-mobile-list">{rules.map((rule) => <Button variant="ghost" key={rule.ruleId} onClick={() => select(rule)}><div><ActionBadge value={rule.action} t={t} /><strong>{rule.ruleId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{t.text(rule.origin)} · {t.text(rule.capability)}</span><small>{rule.provider ?? t.text("allProviders")}</small></Button>)}</div>
+      <div className="pc-mobile-list">{pageRules.map((rule) => <Button variant="ghost" key={rule.ruleId} onClick={() => select(rule)}><div><ActionBadge value={rule.action} t={t} /><strong>{rule.ruleId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{t.text(rule.origin)} · {t.text(rule.capability)}</span><small>{rule.provider ?? t.text("allProviders")}</small></Button>)}</div>
+      <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(rules.length) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: safePage, pages })}</span><Button disabled={safePage >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>{t.text("next")}</Button></div></footer>
     </>}
   </div>;
 }
