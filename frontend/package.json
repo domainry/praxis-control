@@ -1,6 +1,6 @@
 {
   "name": "@domainry/praxis-control-frontend",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "private": true,
   "type": "module",
   "scripts": {

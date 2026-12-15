@@ -133,6 +133,22 @@ function WorkspaceTable({ state, query, t, retry, select }: { state: LoadState<W
     { id: "runtime", header: t.text("runtime"), cell: ({ row }) => <code>{row.original.runtimeId}</code> },
     { id: "status", header: t.text("status"), cell: ({ row }) => <StateBadge value={row.original.state} t={t} /> },
     { id: "updated", header: t.text("updated"), cell: ({ row }) => <time dateTime={new Date(row.original.updatedAtMilliseconds).toISOString()}>{t.dateTime(row.original.updatedAtMilliseconds)}</time> },
+    {
+      id: "actions",
+      header: t.text("actions"),
+      cell: ({ row }) => <RowActions moreLabel={t.text("moreActions")} actions={[
+        ...(row.original.state === "ready" ? [{
+          key: "workbench",
+          label: "打开工作台",
+          onClick: () => { window.open(`/code/?workspace=${encodeURIComponent(row.original.workspaceId)}`, "_blank", "noopener,noreferrer"); },
+        }] : []),
+        {
+          key: "copy",
+          label: "复制 ID",
+          onClick: () => { void navigator.clipboard?.writeText(row.original.workspaceId); },
+        },
+      ]} />,
+    },
   ], [select, t]);
   return <ResourceTable data={state.value?.items ?? []} columns={columns} state={state} query={query} empty={t.text("emptyWorkspaces")} loading={t.text("loadingWorkspaces")} t={t} retry={retry} rowId={(value) => value.workspaceId} select={select} mobile={(value) => <><div><StateBadge value={value.state} t={t} /><strong>{value.workspaceId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{value.userId} · {value.runtimeId}</span><small>{value.executionProfile} · {t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }

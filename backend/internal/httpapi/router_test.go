@@ -46,7 +46,7 @@ func TestRouterPublishesManagementAndFrontendOnOneHandler(t *testing.T) {
 		"nodes":        runtimehttp.NodeBasePath + "/heartbeat",
 		"conversation": conversationhttp.BasePath + "/workspaces/workspace-a/sessions/session-a/runs",
 		"descriptor":   frontendmodule.ModuleBasePath + "/module.json",
-		"asset":        frontendmodule.ModuleBasePath + "/praxis-control-module.v0.5.10.js",
+		"asset":        frontendmodule.ModuleBasePath + "/praxis-control-module.v0.5.11.js",
 	} {
 		t.Run(name, func(t *testing.T) {
 			response := httptest.NewRecorder()
