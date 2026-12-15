@@ -502,7 +502,16 @@ function CreateBindingDialog({ open, initialConnectionId, host, t, close, comple
     <Field label={t.text("repositoryBindingId")} help={t.text("bindingIdHelp")} htmlFor="pc-new-binding-id"><Input id="pc-new-binding-id" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.repositoryBindingId} onChange={(event) => setDraft({ ...draft, repositoryBindingId: event.target.value })} /></Field>
     <Field label={t.text("connectionId")} help={t.text("bindingConnectionHelp")} htmlFor="pc-binding-connection"><praxis-choice config={{ inputId: "pc-binding-connection", label: t.text("connectionId"), value: draft.connectionId, required: true,
       load: signal => connectionOptions(host, signal, true), onPick: connectionId => setDraft({ ...draft, connectionId }) }} /></Field>
-    <Field label={t.text("repositoryPath")} help={t.text("repositoryPathHelp")} htmlFor="pc-repository-path"><Input id="pc-repository-path" required maxLength={512} autoComplete="off" spellCheck={false} placeholder={t.text("repositoryPathPlaceholder")} value={draft.repositoryPath} onChange={(event) => setDraft({ ...draft, repositoryPath: event.target.value })} /></Field>
+    <Field label={t.text("repositoryPath")} help={t.text("repositoryPathHelp")} htmlFor="pc-repository-path"><Input id="pc-repository-path" required maxLength={512} autoComplete="off" spellCheck={false} placeholder="支持 owner/repo 或直接粘贴 Git URL" value={draft.repositoryPath} onChange={(event) => {
+      const raw = event.target.value.trim();
+      const urlMatch = raw.match(/^(?:https?:\/\/[^/]+\/|git@[^:]+:)([^/]+\/[^/\s]+?)(?:\.git)?\/?$/i);
+      const parsed = urlMatch ? urlMatch[1]! : event.target.value;
+      setDraft((cur) => ({
+        ...cur,
+        repositoryPath: parsed,
+        repositoryBindingId: cur.repositoryBindingId || (urlMatch ? slugId(`bind-${parsed.replace("/", "-")}`) : cur.repositoryBindingId),
+      }));
+    }} /></Field>
     <Field label={t.text("defaultBranch")} help={t.text("defaultBranchHelp")} htmlFor="pc-default-branch"><Input id="pc-default-branch" maxLength={255} autoComplete="off" spellCheck={false} value={draft.defaultBranch} onChange={(event) => setDraft({ ...draft, defaultBranch: event.target.value })} /></Field>
     <Field label={t.text("access")} help={t.text("accessHelp")} htmlFor="pc-binding-access"><Select id="pc-binding-access" value={draft.access} onChange={(event) => setDraft({ ...draft, access: event.target.value as RepositoryAccess })}><SelectOption value="read_only">{t.text("read_only")}</SelectOption><SelectOption value="read_write">{t.text("read_write")}</SelectOption></Select></Field>
     <div className="pc-checkbox"><Checkbox id="pc-new-binding-active" checked={draft.active} onCheckedChange={(active) => setDraft({ ...draft, active })} /><span className="praxis-title"><label htmlFor="pc-new-binding-active"><strong>{t.text("enableBinding")}</strong></label><praxis-tip label={t.text("enableBinding")} text={t.text("enableBindingHelp")} /></span></div>
