@@ -18,7 +18,7 @@ import { translator, type Translator } from "./i18n";
 type EnvironmentTab = "environments" | "blueprints";
 type LoadState<T> = { loading: boolean; value?: Page<T>; error?: ApiFailure };
 
-const initialEnvironmentQuery: EnvironmentQuery = { page: 1, pageSize: 25, sort: "updated_at", direction: "desc", active: "true" };
+const initialEnvironmentQuery: EnvironmentQuery = { page: 1, pageSize: 20, sort: "updated_at", direction: "desc", active: "true" };
 const initialBlueprintQuery: EnvironmentBlueprintQuery = { page: 1, pageSize: 100, sort: "updated_at", direction: "desc", active: "true" };
 
 export function EnvironmentManagementPage({ host }: { host: PraxisControlHost }) {
@@ -169,7 +169,7 @@ function EnvironmentPagination({ tab, state, environmentQuery, setEnvironmentQue
   function page(next: number) { if (tab === "environments") setEnvironmentQuery((current) => ({ ...current, page: next })); else setBlueprintQuery((current) => ({ ...current, page: next })); }
   function pageSize(next: number) { if (tab === "environments") setEnvironmentQuery((current) => ({ ...current, page: 1, pageSize: next })); else setBlueprintQuery((current) => ({ ...current, page: 1, pageSize: next })); }
   if (!total && query.page === 1) return null;
-  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => pageSize(Number(event.target.value))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => page(query.page - 1)}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => page(query.page + 1)}>{t.text("next")}</Button></div></footer>;
+  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => pageSize(Number(event.target.value))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => page(query.page - 1)}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => page(query.page + 1)}>{t.text("next")}</Button></div></footer>;
 }
 
 function CreateEnvironmentDialog({ open, initialBlueprintKey, host, blueprints, t, close, complete }: { open: boolean; initialBlueprintKey?: string; host: PraxisControlHost; blueprints: EnvironmentBlueprintItem[]; t: Translator; close(): void; complete(): void }) {

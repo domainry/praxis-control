@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-control",
   "owner_service": "praxis-control",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-control/0.5.7/praxis-control-module.v0.5.7.js",
-  "content_digest_sha256": "8d71a229db9c13954ac1652dab827afcd3f55eaf40bc442048bb0d446523788b",
-  "integrity": "sha256-jXGiKducE5VKwWUtq4J6/NP1Xq9AvEQgSLsNRGUjeIs=",
+  "frontend_entry": "/praxis/modules/praxis-control/0.5.8/praxis-control-module.v0.5.8.js",
+  "content_digest_sha256": "f7ae8918995567f5a012c5a9d4dddc0ad1d24c853828883b36b30c76f2498fa5",
+  "integrity": "sha256-966JGJlVZ/WgEsWp1N3cCtHSTIU4KIg7NrMMdvJJj6U=",
   "routes": [
     {
       "path": "/code/resources",

@@ -9,7 +9,7 @@ import type { PraxisControlHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 
 type LoadState = { loading: boolean; value?: Page<InfrastructureStatusItem>; error?: ApiFailure };
-const initialQuery: InfrastructureStatusQuery = { page: 1, pageSize: 25, sort: "updated_at", direction: "desc" };
+const initialQuery: InfrastructureStatusQuery = { page: 1, pageSize: 20, sort: "updated_at", direction: "desc" };
 
 export function InfrastructureStatusPage({ host }: { host: PraxisControlHost }) {
   const t = useMemo(() => translator(host.locale), [host.locale]);
@@ -101,7 +101,7 @@ function InfrastructureTable({ state, query, setQuery, retry, select, t }: { sta
     </tbody></table></div>
     <div className="pc-mobile-list">{state.value?.items.map((item) => <Button variant="ghost" key={item.runtimeId} onClick={() => select(item)} aria-label={t.text("openDetails", { id: item.runtimeId })}><div><RuntimeBadge value={item.runtimeState} t={t} /><strong>{item.runtimeId}</strong><ChevronRight aria-hidden="true" size={15} /></div><span>{item.userId} · {t.text(item.driver)}</span><small>{t.text("nodeHeartbeat")}: {nodeLabel(item.nodeState, t)} · {t.text("connectionPath")}: {readinessLabel(item.readiness, t)}</small></Button>)}</div>
     </>}
-    {state.value && (total > 0 || query.page > 1) ? <footer className="pc-pagination"><span>{t.text("pageSummary", { start: total === 0 ? 0 : (query.page - 1) * query.pageSize + 1, end: Math.min(query.page * query.pageSize, total), total })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery({ ...query, page: 1, pageSize: Number(event.target.value) })}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages} onClick={() => setQuery({ ...query, page: query.page + 1 })}>{t.text("next")}</Button></div></footer> : null}
+    {state.value && (total > 0 || query.page > 1) ? <footer className="pc-pagination"><span>{t.text("pageSummary", { start: total === 0 ? 0 : (query.page - 1) * query.pageSize + 1, end: Math.min(query.page * query.pageSize, total), total })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery({ ...query, page: 1, pageSize: Number(event.target.value) })}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages} onClick={() => setQuery({ ...query, page: query.page + 1 })}>{t.text("next")}</Button></div></footer> : null}
   </div>;
 }
 

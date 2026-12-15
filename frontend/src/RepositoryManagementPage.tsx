@@ -19,8 +19,8 @@ type LoadState<T> = { loading: boolean; value?: Page<T>; error?: ApiFailure };
 type ConnectionDraft = { provider: string; active: string };
 type BindingDraft = { connectionId: string; access: string; active: string };
 
-const initialConnectionQuery: GitConnectionQuery = { page: 1, pageSize: 25, sort: "updated_at", direction: "desc" };
-const initialBindingQuery: RepositoryBindingQuery = { page: 1, pageSize: 25, sort: "updated_at", direction: "desc" };
+const initialConnectionQuery: GitConnectionQuery = { page: 1, pageSize: 20, sort: "updated_at", direction: "desc" };
+const initialBindingQuery: RepositoryBindingQuery = { page: 1, pageSize: 20, sort: "updated_at", direction: "desc" };
 const emptyConnectionDraft: ConnectionDraft = { provider: "", active: "" };
 const emptyBindingDraft: BindingDraft = { connectionId: "", access: "", active: "" };
 
@@ -205,7 +205,7 @@ function RepositoryPagination<T, Q extends { page: number; pageSize: number }>({
   const total = state.value?.total ?? 0; const pages = Math.max(1, Math.ceil(total / query.pageSize));
   const start = total === 0 ? 0 : (query.page - 1) * query.pageSize + 1; const end = Math.min(total, query.page * query.pageSize);
   if (!total && query.page === 1) return null;
-  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery((current) => ({ ...current, page: 1, pageSize: Number(event.target.value) }))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page - 1 }))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page + 1 }))}>{t.text("next")}</Button></div></footer>;
+  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery((current) => ({ ...current, page: 1, pageSize: Number(event.target.value) }))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page - 1 }))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page + 1 }))}>{t.text("next")}</Button></div></footer>;
 }
 
 function CreateConnectionDialog({ open, host, t, close, complete }: { open: boolean; host: PraxisControlHost; t: Translator; close(): void; complete(): void }) {
