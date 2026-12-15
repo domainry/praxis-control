@@ -13,6 +13,7 @@ import (
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
+	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
 const (
@@ -45,10 +46,13 @@ func validateConnection(value Connection, now time.Time, policy *Policy) error {
 	return nil
 }
 
+type NativeModelResolver func(requestedModelID string, mode protocol.CodingAgentMode) (protocol.RuntimeNativeModelRoute, bool)
+
 type Registry struct {
-	mutex       sync.RWMutex
-	connections map[string]Connection
-	policy      *Policy
+	mutex               sync.RWMutex
+	connections         map[string]Connection
+	policy              *Policy
+	nativeModelResolver NativeModelResolver
 }
 
 func NewRegistry(policy *Policy) (*Registry, error) {
@@ -56,6 +60,15 @@ func NewRegistry(policy *Policy) (*Registry, error) {
 		return nil, errors.New("Runtime connection policy is required")
 	}
 	return &Registry{connections: make(map[string]Connection), policy: policy}, nil
+}
+
+func (registry *Registry) SetNativeModelResolver(resolver NativeModelResolver) {
+	if registry == nil {
+		return
+	}
+	registry.mutex.Lock()
+	registry.nativeModelResolver = resolver
+	registry.mutex.Unlock()
 }
 
 func (registry *Registry) ValidateNodeConnections(nodeID domain.NodeID, values []handlers.RuntimeConnection, now time.Time) error {

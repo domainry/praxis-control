@@ -1,7 +1,10 @@
 import { controlAudience, type PraxisControlHost } from "./contracts";
 
 export type RuntimeState = "provisioning" | "ready" | "stopping" | "stopped" | "failed";
-export type WorkspaceState = "active" | "deleting";
+export const workspaceStateOptions = [
+  "pending", "starting", "ready", "stopping", "stopped", "sleeping", "unavailable", "failed", "deleting",
+] as const;
+export type WorkspaceState = typeof workspaceStateOptions[number];
 export type DriverKind = "local_docker" | "remote_docker" | "kubernetes";
 export type SortDirection = "asc" | "desc";
 export type SortField = "updated_at" | "created_at" | "state" | "user_id";
@@ -256,7 +259,7 @@ export class ApiFailure extends Error {
 const basePath = "/api/control-management/v1";
 const identifier = /^[\p{L}\p{N}][\p{L}\p{N}_.:-]{0,190}$/u;
 const runtimeStates = new Set<RuntimeState>(["provisioning", "ready", "stopping", "stopped", "failed"]);
-const workspaceStates = new Set<WorkspaceState>(["active", "deleting"]);
+const workspaceStates = new Set<WorkspaceState>(workspaceStateOptions);
 const drivers = new Set<DriverKind>(["local_docker", "remote_docker", "kubernetes"]);
 const gitProviders = new Set<GitProvider>(["github", "gitlab", "gitea", "public"]);
 const repositoryAccesses = new Set<RepositoryAccess>(["read_only", "read_write"]);

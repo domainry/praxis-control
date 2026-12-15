@@ -64,3 +64,7 @@ Action 蓝只用于主动作、链接、选中和焦点；状态色必须配文�
 - GitHub organization rulesets: https://docs.github.com/en/organizations/managing-organization-settings/managing-rulesets-for-repositories-in-your-organization
 - WAI-ARIA modal dialog pattern: https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/
 
+
+## 跨页面交互
+
+资源、仓库和环境的页签均放在完整数据面板上方，采用 Console 的 `data-praxis-tabs` 样式与键盘行为。标题旁提供按需展开的权限和范围说明。筛选器在可用内容宽度内排布，精确匹配或当前页检索的范围随字段展示。减少短列表底部留白，长列表固定表头。编辑器正文独立滚动，详情优先显示关键状态和完整标识。

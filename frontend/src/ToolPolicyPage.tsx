@@ -1,7 +1,8 @@
+import { EmptyResults, PageIntro } from "./components/PageIntro";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
-import { AlertTriangle, ChevronRight, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
-import { Badge, Button, Dialog, DialogContent, Field, Input, Select, SelectOption, SheetContent } from "./components/ui";
+import { Badge, Button, Dialog, DialogContent, Field, Input, RowActions, Select, SelectOption, SheetContent } from "./components/ui";
 import { controlToolPolicyManageCapability, type PraxisControlHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 import {
@@ -51,18 +52,18 @@ export function ToolPolicyPage({ host }: { host: PraxisControlHost }) {
 
   return <main className="pc-page pc-policy-page">
     <header className="pc-page__header">
-      <div><p className="pc-eyebrow">{t.text("toolPolicyEyebrow")}</p><h1>{t.text("toolPolicyTitle")}</h1><p>{t.text("toolPolicyDescription")}</p></div>
+      <PageIntro title={t.text("toolPolicyTitle")} description={t.text("toolPolicyDescription")}
+        help={t.text("minimumRiskBoundary")} scope={t.text("minimumRiskBoundaryDescription")} />
       <div className="pc-page__actions"><Button onClick={() => setAttempt((value) => value + 1)} disabled={state.loading}><RefreshCw aria-hidden="true" size={15} />{t.text("refresh")}</Button>{canManage ? <Button variant="primary" disabled={!state.value || state.loading} onClick={() => { setSuccess(false); setEditing(true); }}>{t.text("editPolicy")}</Button> : null}</div>
     </header>
-    <section className="pc-boundary"><ShieldCheck aria-hidden="true" size={19} /><div><strong>{t.text("minimumRiskBoundary")}</strong><span>{t.text("minimumRiskBoundaryDescription")}</span></div></section>
     {success ? <div className="pc-success" role="status">{t.text("policySaved")}</div> : null}
-    <PolicyWorkspace state={state} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelected} />
+    <PolicyWorkspace state={state} t={t} retry={() => setAttempt((value) => value + 1)} select={(item) => setSelected((current) => (current === item ? undefined : item))} canManage={canManage} edit={() => { setSuccess(false); setEditing(true); }} />
     <EditPolicyDialog host={host} policy={state.value} open={editing} t={t} onOpenChange={setEditing} onSaved={refreshed} onReload={() => { setEditing(false); setAttempt((value) => value + 1); }} />
     <RuleSheet rule={selected} t={t} close={() => setSelected(undefined)} />
   </main>;
 }
 
-function PolicyWorkspace({ state, t, retry, select }: { state: LoadState; t: Translator; retry(): void; select(rule: ToolPolicyRule): void }) {
+function PolicyWorkspace({ state, t, retry, select, canManage, edit }: { state: LoadState; t: Translator; retry(): void; select(rule: ToolPolicyRule): void; canManage: boolean; edit(): void }) {
   if (state.loading && !state.value) return <section className="pc-workspace"><div className="pc-state" role="status">{t.text("loadingToolPolicy")}</div></section>;
   if (state.error && !state.value) return <section className="pc-workspace"><div className="pc-state" role="alert">{failureText(state.error, t)}{state.error.status === 403 ? null : <Button variant="ghost" onClick={retry}>{t.text("retry")}</Button>}</div></section>;
   const policy = state.value;
@@ -76,24 +77,26 @@ function PolicyWorkspace({ state, t, retry, select }: { state: LoadState; t: Tra
       <SummaryFact label={t.text("updated")} value={t.dateTime(policy.updatedAtMilliseconds)} />
       <SummaryFact label={t.text("revision")} value={<code>{policy.revision}</code>} wide />
     </div>
-    <RuleTable rules={policy.rules} t={t} select={select} />
+    <RuleTable rules={policy.rules} t={t} select={select} canManage={canManage} edit={edit} />
   </section>;
 }
 
 function SummaryFact({ label, value, wide = false }: { label: string; value: React.ReactNode; wide?: boolean }) { return <div className={wide ? "pc-policy-summary__wide" : ""}><dt>{label}</dt><dd>{value}</dd></div>; }
 
-function RuleTable({ rules, t, select }: { rules: ToolPolicyRule[]; t: Translator; select(rule: ToolPolicyRule): void }) {
+function RuleTable({ rules, t, select, canManage, edit }: { rules: ToolPolicyRule[]; t: Translator; select(rule: ToolPolicyRule): void; canManage: boolean; edit(): void }) {
   const columns = useMemo<Array<ColumnDef<ToolPolicyRule>>>(() => [
     { id: "rule", header: t.text("ruleId"), cell: ({ row }) => <code>{row.original.ruleId}</code> },
     { id: "origin", header: t.text("origin"), cell: ({ row }) => t.text(row.original.origin) },
     { id: "capability", header: t.text("capability"), cell: ({ row }) => t.text(row.original.capability) },
     { id: "provider", header: t.text("providerScope"), cell: ({ row }) => row.original.provider ? <code>{row.original.provider}</code> : t.text("allProviders") },
     { id: "action", header: t.text("policyAction"), cell: ({ row }) => <ActionBadge value={row.original.action} t={t} /> },
-    { id: "open", header: t.text("details"), cell: ({ row }) => <Button variant="ghost" aria-label={t.text("openRuleDetails", { id: row.original.ruleId })} onClick={(event) => { event.stopPropagation(); select(row.original); }}><ChevronRight aria-hidden="true" size={17} /></Button> },
-  ], [select, t]);
+    { id: "actions", header: t.text("actions"), cell: ({ row }) => <RowActions moreLabel={t.text("moreActions")} actions={[
+      ...(canManage ? [{ key: "edit", label: t.text("edit"), onClick: edit }] : []),
+    ]} /> },
+  ], [canManage, edit, select, t]);
   const table = useReactTable({ data: rules, columns, getCoreRowModel: getCoreRowModel() });
-  return <div className="pc-policy-rules"><header><div><h2>{t.text("rules")}</h2><p>{t.text("rulePrecedence")}</p></div><span>{t.text("ruleTotal", { total: t.number(rules.length) })}</span></header>
-    {rules.length === 0 ? <div className="pc-state">{t.text("emptyRules")}</div> : <>
+  return <div className="pc-policy-rules"><header><span className="praxis-title"><h2>{t.text("rules")}</h2><praxis-tip label={t.text("rules")} text={t.text("rulePrecedence")} /></span><span>{t.text("ruleTotal", { total: t.number(rules.length) })}</span></header>
+    {rules.length === 0 ? <EmptyResults>{t.text("emptyRules")}</EmptyResults> : <>
       <div className="pc-table-boundary"><table className="pc-table pc-policy-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={row.original.ruleId} tabIndex={0} onClick={() => select(row.original)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(row.original); } }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table></div>
       <div className="pc-mobile-list">{rules.map((rule) => <Button variant="ghost" key={rule.ruleId} onClick={() => select(rule)}><div><ActionBadge value={rule.action} t={t} /><strong>{rule.ruleId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{t.text(rule.origin)} · {t.text(rule.capability)}</span><small>{rule.provider ?? t.text("allProviders")}</small></Button>)}</div>
     </>}
@@ -118,7 +121,8 @@ function EditPolicyDialog({ host, policy, open, t, onOpenChange, onSaved, onRelo
   return <Dialog open={open} onOpenChange={(value) => { if (!saving) onOpenChange(value); }}><DialogContent title={t.text("editPolicyTitle")} description={t.text("editPolicyDescription")} closeLabel={t.text("close")}>
     <form className="pc-policy-form" onSubmit={(event) => void submit(event)}>
       <Field label={t.text("defaultAction")} help={t.text("defaultActionHelp")} htmlFor="tool-policy-default"><Select id="tool-policy-default" value={draft.defaultAction} onChange={(event) => setDraft((current) => ({ ...current, defaultAction: event.target.value as ToolPolicyDraft["defaultAction"] }))}><SelectOption value="require_approval">{t.text("require_approval")}</SelectOption><SelectOption value="deny">{t.text("deny")}</SelectOption></Select></Field>
-      <section className="pc-policy-editor" aria-labelledby="tool-policy-rules-title"><header><div><h3 id="tool-policy-rules-title">{t.text("rules")}</h3><p>{t.text("ruleEditorHelp")}</p></div><Button type="button" disabled={draft.rules.length >= 256} onClick={addRule}><Plus aria-hidden="true" size={15} />{t.text("addRule")}</Button></header>
+      <datalist id="pc-tool-providers">{[...new Set(policy.rules.map(rule => rule.provider))].filter(Boolean).map(provider => <option key={provider} value={provider} />)}</datalist>
+      <section className="pc-policy-editor" aria-labelledby="tool-policy-rules-title"><header><span className="praxis-title"><h3 id="tool-policy-rules-title">{t.text("rules")}</h3><praxis-tip label={t.text("rules")} text={t.text("ruleEditorHelp")} /></span><Button type="button" disabled={draft.rules.length >= 256} onClick={addRule}><Plus aria-hidden="true" size={15} />{t.text("addRule")}</Button></header>
         <div className="pc-policy-editor__list">{draft.rules.length === 0 ? <p className="pc-policy-editor__empty">{t.text("noCustomRules")}</p> : draft.rules.map((rule, index) => <RuleEditor key={`${index}-${rule.ruleId}`} rule={rule} index={index} t={t} update={(change) => updateRule(index, change)} remove={() => setDraft((current) => ({ ...current, rules: current.rules.filter((_, ruleIndex) => ruleIndex !== index) }))} />)}</div>
       </section>
       <div className="pc-policy-warning"><AlertTriangle aria-hidden="true" size={17} /><span>{t.text("minimumRiskWarning")}</span></div>
@@ -135,7 +139,7 @@ function RuleEditor({ rule, index, t, update, remove }: { rule: ToolPolicyRule; 
     <Field label={t.text("ruleId")} htmlFor={`${prefix}-id`}><Input id={`${prefix}-id`} value={rule.ruleId} maxLength={191} onChange={(event) => update({ ruleId: event.target.value })} /></Field>
     <Field label={t.text("origin")} htmlFor={`${prefix}-origin`}><Select id={`${prefix}-origin`} value={rule.origin} onChange={(event) => update({ origin: event.target.value as ToolRequestOrigin })}>{origins.map((value) => <SelectOption key={value} value={value}>{t.text(value)}</SelectOption>)}</Select></Field>
     <Field label={t.text("capability")} htmlFor={`${prefix}-capability`}><Select id={`${prefix}-capability`} value={rule.capability} onChange={(event) => update({ capability: event.target.value as ToolCapability })}>{capabilities.map((value) => <SelectOption key={value} value={value}>{t.text(value)}</SelectOption>)}</Select></Field>
-    <Field label={t.text("providerScope")} help={t.text("providerScopeHelp")} htmlFor={`${prefix}-provider`}><Input id={`${prefix}-provider`} value={rule.provider ?? ""} maxLength={191} placeholder={t.text("allProviders")} onChange={(event) => update({ provider: event.target.value || undefined })} /></Field>
+    <Field label={t.text("providerScope")} help={t.text("providerScopeHelp")} htmlFor={`${prefix}-provider`}><Input list="pc-tool-providers" id={`${prefix}-provider`} value={rule.provider ?? ""} maxLength={191} placeholder={t.text("allProviders")} onChange={(event) => update({ provider: event.target.value || undefined })} /></Field>
     <Field label={t.text("policyAction")} htmlFor={`${prefix}-action`}><Select id={`${prefix}-action`} value={rule.action} onChange={(event) => update({ action: event.target.value as ToolPolicyAction })}>{actions.map((value) => <SelectOption key={value} value={value}>{t.text(value)}</SelectOption>)}</Select></Field>
     <Button type="button" variant="ghost" aria-label={t.text("removeRule", { id: rule.ruleId || String(index + 1) })} onClick={remove}><Trash2 aria-hidden="true" size={15} />{t.text("remove")}</Button>
   </fieldset>;

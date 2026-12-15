@@ -241,7 +241,7 @@ func exerciseUserNodeDirectory(t *testing.T, repository *SQLRepository) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := repository.CommitNodeHeartbeat(t.Context(), domain.NodeHeartbeatCommit{
+		if _, err := repository.CommitNodeHeartbeat(t.Context(), domain.NodeHeartbeatCommit{
 			NodeID: spec.NodeID, Sequence: 1, Status: string(protocol.NodeOnline), CapabilitiesJSON: capabilitiesJSON, ObservedAt: now,
 		}); err != nil {
 			t.Fatal(err)

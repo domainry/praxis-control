@@ -21,11 +21,24 @@ type CodingAgentPolicy struct {
 	Modes    []protocol.CodingAgentMode `json:"modes"`
 }
 
+type ModelGatewayRoutePolicy struct {
+	RouteKey           string                                  `json:"routeKey"`
+	RouteRevision      string                                  `json:"routeRevision"`
+	InvocationProtocol protocol.RuntimeModelInvocationProtocol `json:"invocationProtocol"`
+	Capabilities       []protocol.RuntimeModelCapability       `json:"capabilities"`
+}
+
+type ModelGatewayPolicy struct {
+	Origin string                    `json:"origin"`
+	Routes []ModelGatewayRoutePolicy `json:"routes"`
+}
+
 type fileConfiguration struct {
 	Driver                  domain.DriverKind         `json:"driver"`
 	RuntimeImage            protocol.OCIImage         `json:"runtimeImage"`
 	RuntimeProfiles         []protocol.RuntimeProfile `json:"runtimeProfiles"`
 	CodingAgents            []CodingAgentPolicy       `json:"codingAgents"`
+	ModelGateway            *ModelGatewayPolicy       `json:"modelGateway,omitempty"`
 	SecurityProfileRevision string                    `json:"securityProfileRevision"`
 	NetworkPolicyRevision   string                    `json:"networkPolicyRevision"`
 	GitBrokerOrigin         string                    `json:"gitBrokerOrigin"`
@@ -36,12 +49,14 @@ type Config struct {
 	RuntimeImage            protocol.OCIImage
 	RuntimeProfiles         []protocol.RuntimeProfile
 	CodingAgents            []CodingAgentPolicy
+	ModelGateway            *ModelGatewayPolicy
 	SecurityProfileRevision string
 	NetworkPolicyRevision   string
 	GitBrokerOrigin         string
 	development             bool
 	profiles                map[string]protocol.RuntimeProfile
 	agents                  map[string]map[protocol.CodingAgentMode]struct{}
+	gatewayRoutes           map[string]ModelGatewayRoutePolicy
 }
 
 func FromEnvironment(development bool) (Config, error) {
@@ -69,6 +84,7 @@ func FromEnvironment(development bool) (Config, error) {
 	}
 	config := Config{
 		Driver: input.Driver, RuntimeImage: input.RuntimeImage, RuntimeProfiles: input.RuntimeProfiles, CodingAgents: input.CodingAgents,
+		ModelGateway:            input.ModelGateway,
 		SecurityProfileRevision: input.SecurityProfileRevision, NetworkPolicyRevision: input.NetworkPolicyRevision,
 		GitBrokerOrigin: strings.TrimSpace(input.GitBrokerOrigin), development: development,
 	}
@@ -119,7 +135,54 @@ func (config *Config) initialize() error {
 		}
 		config.agents[agent.Provider] = modes
 	}
+	if config.ModelGateway != nil {
+		origin := strings.TrimSpace(config.ModelGateway.Origin)
+		if !validBrokerOrigin(origin, config.development) || len(config.ModelGateway.Routes) == 0 || len(config.ModelGateway.Routes) > 64 {
+			return errors.New("Control Model Gateway policy is invalid")
+		}
+		config.ModelGateway.Origin = origin
+		config.gatewayRoutes = make(map[string]ModelGatewayRoutePolicy, len(config.ModelGateway.Routes))
+		for _, route := range config.ModelGateway.Routes {
+			if !validIdentifier(route.RouteKey) || !validIdentifier(route.RouteRevision) || len(route.Capabilities) == 0 {
+				return errors.New("Control Model Gateway route is invalid")
+			}
+			switch route.InvocationProtocol {
+			case protocol.RuntimeModelOpenAIResponses, protocol.RuntimeModelOpenAIChatCompletions, protocol.RuntimeModelAnthropicMessages:
+			default:
+				return errors.New("Control Model Gateway invocation protocol is invalid")
+			}
+			if _, duplicate := config.gatewayRoutes[route.RouteKey]; duplicate {
+				return errors.New("Control Model Gateway route is duplicated")
+			}
+			config.gatewayRoutes[route.RouteKey] = route
+		}
+	}
 	return nil
+}
+
+func (config Config) NativeModelRoute(requestedModelID string, mode protocol.CodingAgentMode) (protocol.RuntimeNativeModelRoute, bool) {
+	if config.ModelGateway == nil || len(config.ModelGateway.Routes) == 0 {
+		return protocol.RuntimeNativeModelRoute{}, false
+	}
+	var route ModelGatewayRoutePolicy
+	if key := strings.TrimSpace(requestedModelID); key != "" {
+		foundRoute, ok := config.gatewayRoutes[key]
+		if !ok {
+			return protocol.RuntimeNativeModelRoute{}, false
+		}
+		route = foundRoute
+	} else {
+		route = config.ModelGateway.Routes[0]
+	}
+	capabilities := append([]protocol.RuntimeModelCapability(nil), route.Capabilities...)
+	return protocol.RuntimeNativeModelRoute{
+		GatewayOrigin:      config.ModelGateway.Origin,
+		RouteKey:           route.RouteKey,
+		RouteRevision:      route.RouteRevision,
+		InvocationProtocol: route.InvocationProtocol,
+		Capabilities:       capabilities,
+		Mode:               mode,
+	}, true
 }
 
 func (config Config) Profile(name string) (protocol.RuntimeProfile, bool) {

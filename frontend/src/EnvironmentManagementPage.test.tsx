@@ -41,7 +41,7 @@ test("Environment page exposes details in a drawer and hides all mutation entry 
 
   assert.ok((await screen.findAllByText("Primary environment")).length >= 1);
   assert.equal(screen.queryByRole("button", { name: "Create environment" }), null);
-  fireEvent.click(screen.getAllByRole("button", { name: "Open details for environment-a" })[0]);
+  fireEvent.click(screen.getAllByText("environment-a")[0]!.closest("tr")!);
   assert.ok(await screen.findByText("Environment details"));
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(screen.getByRole("tab", { name: "Blueprint catalog" }));

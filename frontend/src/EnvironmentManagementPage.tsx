@@ -1,7 +1,10 @@
+import { activeBlueprints, bindingOptions, distinct, profileChoices } from "./choices";
+import { controlRepositoryReadCapability } from "./contracts";
+import { EmptyResults, PageIntro } from "./components/PageIntro";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
-import { ChevronRight, Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
-import { Badge, Button, Dialog, DialogContent, Field, Input, Select, SelectOption, SheetContent } from "./components/ui";
+import { Badge, Button, Dialog, DialogContent, Field, Input, RowActions, Select, SelectOption, SheetContent } from "./components/ui";
 import {
   ApiFailure, createEnvironment, createEnvironmentBlueprint, createEnvironmentIdempotencyKey,
   listEnvironmentBlueprints, listEnvironments, type ActiveFilter, type CodingAgentMode,
@@ -29,6 +32,7 @@ export function EnvironmentManagementPage({ host }: { host: PraxisControlHost })
   const [selectedEnvironment, setSelectedEnvironment] = useState<EnvironmentItem>();
   const [selectedBlueprint, setSelectedBlueprint] = useState<EnvironmentBlueprintItem>();
   const [createEnvironmentOpen, setCreateEnvironmentOpen] = useState(false);
+  const [initialBlueprintKey, setInitialBlueprintKey] = useState<string>();
   const [publishBlueprintOpen, setPublishBlueprintOpen] = useState(false);
   const [success, setSuccess] = useState<EnvironmentTab>();
   const [attempt, setAttempt] = useState(0);
@@ -66,28 +70,28 @@ export function EnvironmentManagementPage({ host }: { host: PraxisControlHost })
 
   return <main className="pc-page">
     <header className="pc-page__header">
-      <div><p className="pc-eyebrow">{t.text("environmentEyebrow")}</p><h1>{t.text("environmentTitle")}</h1><p>{t.text("environmentDescription")}</p></div>
+      <PageIntro title={t.text("environmentTitle")} description={t.text("environmentDescription")}
+        help={t.text("environmentBoundary")} scope={t.text("environmentBoundaryDescription")} />
       <Button onClick={() => setAttempt((value) => value + 1)} disabled={activeState.loading}><RefreshCw aria-hidden="true" size={15} />{t.text("refresh")}</Button>
     </header>
-    <section className="pc-boundary"><ShieldCheck aria-hidden="true" size={19} /><div><strong>{t.text("environmentBoundary")}</strong><span>{t.text("environmentBoundaryDescription")}</span></div></section>
     {success ? <p className="pc-success" role="status">{t.text(success === "environments" ? "environmentCreated" : "blueprintPublished")}</p> : null}
-    <div className="pc-tabs" role="tablist" aria-label={t.text("environmentTitle")}>
-      <Button variant="ghost" role="tab" aria-selected={tab === "environments"} onClick={() => switchTab("environments")}>{t.text("myEnvironments")}</Button>
-      <Button variant="ghost" role="tab" aria-selected={tab === "blueprints"} onClick={() => switchTab("blueprints")}>{t.text("blueprintCatalog")}</Button>
+    <div data-praxis-tabs role="tablist" aria-label={t.text("environmentTitle")}>
+      <Button variant="ghost" role="tab" id="environment-environments" aria-controls="environment-panel" tabIndex={tab === "environments" ? 0 : -1} aria-selected={tab === "environments"} onClick={() => switchTab("environments")}>{t.text("myEnvironments")}</Button>
+      <Button variant="ghost" role="tab" id="environment-blueprints" aria-controls="environment-panel" tabIndex={tab === "blueprints" ? 0 : -1} aria-selected={tab === "blueprints"} onClick={() => switchTab("blueprints")}>{t.text("blueprintCatalog")}</Button>
     </div>
-    <section className="pc-workspace" role="tabpanel">
+    <section className="pc-workspace" id="environment-panel" role="tabpanel" aria-labelledby={`environment-${tab}`}>
       <EnvironmentToolbar
         tab={tab} search={search} setSearch={setSearch} environmentQuery={environmentQuery} setEnvironmentQuery={setEnvironmentQuery}
         blueprintQuery={blueprintQuery} setBlueprintQuery={setBlueprintQuery} t={t}
         canCreate={tab === "environments" ? host.hasCapability(controlEnvironmentManageCapability) : host.hasCapability(controlEnvironmentBlueprintManageCapability)}
-        create={() => tab === "environments" ? setCreateEnvironmentOpen(true) : setPublishBlueprintOpen(true)}
+        create={() => { if (tab === "environments") { setInitialBlueprintKey(undefined); setCreateEnvironmentOpen(true); } else setPublishBlueprintOpen(true); }}
       />
       {tab === "environments"
         ? <EnvironmentTable state={environmentState} data={environments} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedEnvironment} />
-        : <BlueprintTable state={blueprintState} data={blueprints} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedBlueprint} />}
+        : <BlueprintTable state={blueprintState} data={blueprints} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedBlueprint} canCreateEnvironment={host.hasCapability(controlEnvironmentManageCapability)} useBlueprint={(blueprint) => { setInitialBlueprintKey(`${blueprint.blueprintId}:${blueprint.version}`); setCreateEnvironmentOpen(true); }} />}
       <EnvironmentPagination tab={tab} state={activeState} environmentQuery={environmentQuery} setEnvironmentQuery={setEnvironmentQuery} blueprintQuery={blueprintQuery} setBlueprintQuery={setBlueprintQuery} t={t} />
     </section>
-    <CreateEnvironmentDialog open={createEnvironmentOpen} host={host} blueprints={blueprintState.value?.items ?? []} t={t} close={() => setCreateEnvironmentOpen(false)} complete={() => { setCreateEnvironmentOpen(false); setSuccess("environments"); setTab("environments"); setAttempt((value) => value + 1); }} />
+    <CreateEnvironmentDialog open={createEnvironmentOpen} initialBlueprintKey={initialBlueprintKey} host={host} blueprints={blueprintState.value?.items ?? []} t={t} close={() => { setCreateEnvironmentOpen(false); setInitialBlueprintKey(undefined); }} complete={() => { setCreateEnvironmentOpen(false); setInitialBlueprintKey(undefined); setSuccess("environments"); setTab("environments"); setAttempt((value) => value + 1); }} />
     <PublishBlueprintDialog open={publishBlueprintOpen} host={host} t={t} close={() => setPublishBlueprintOpen(false)} complete={() => { setPublishBlueprintOpen(false); setSuccess("blueprints"); setTab("blueprints"); setAttempt((value) => value + 1); }} />
     <EnvironmentSheet value={selectedEnvironment} t={t} close={() => setSelectedEnvironment(undefined)} />
     <BlueprintSheet value={selectedBlueprint} t={t} close={() => setSelectedBlueprint(undefined)} />
@@ -107,13 +111,13 @@ function EnvironmentToolbar({ tab, search, setSearch, environmentQuery, setEnvir
     else setBlueprintQuery((current) => ({ ...current, page: 1, active: next }));
   }
   return <div className="pc-toolbar" aria-label={t.text("environmentFilters")}>
-    <div className="pc-filter-grid pc-filter-grid--repository">
-      <label><span>{t.text("search")}</span><Input type="search" value={search} maxLength={128} onChange={(event) => setSearch(event.target.value)} placeholder={t.text("environmentSearchPlaceholder")} /></label>
+    <div className="pc-filter-grid">
+      <label><span>{t.text("currentPageSearch")}</span><Input type="search" value={search} maxLength={128} onChange={(event) => setSearch(event.target.value)} placeholder={t.text("environmentSearchPlaceholder")} /></label>
       <label><span>{t.text("status")}</span><Select value={active} onChange={(event) => setActive(event.target.value)}><SelectOption value="">{t.text("allStatuses")}</SelectOption><SelectOption value="true">{t.text("enabled")}</SelectOption><SelectOption value="false">{t.text("disabled")}</SelectOption></Select></label>
       <label><span>{t.text("sortBy")}</span><Select value={tab === "environments" ? environmentQuery.sort : blueprintQuery.sort} onChange={(event) => tab === "environments" ? setEnvironmentQuery((current) => ({ ...current, page: 1, sort: event.target.value as EnvironmentQuery["sort"] })) : setBlueprintQuery((current) => ({ ...current, page: 1, sort: event.target.value as EnvironmentBlueprintQuery["sort"] }))}><SelectOption value="updated_at">{t.text("updated")}</SelectOption><SelectOption value="created_at">{t.text("created")}</SelectOption><SelectOption value="display_name">{t.text("displayName")}</SelectOption>{tab === "environments" ? <SelectOption value="environment_id">{t.text("environmentId")}</SelectOption> : <SelectOption value="blueprint_id">{t.text("blueprintId")}</SelectOption>}</Select></label>
       <label><span>{t.text("direction")}</span><Select value={tab === "environments" ? environmentQuery.direction : blueprintQuery.direction} onChange={(event) => tab === "environments" ? setEnvironmentQuery((current) => ({ ...current, page: 1, direction: event.target.value as "asc" | "desc" })) : setBlueprintQuery((current) => ({ ...current, page: 1, direction: event.target.value as "asc" | "desc" }))}><SelectOption value="desc">{t.text("descending")}</SelectOption><SelectOption value="asc">{t.text("ascending")}</SelectOption></Select></label>
     </div>
-    <div className="pc-toolbar__controls"><span className="pc-form-note">{t.text("currentPageSearch")}</span>{canCreate ? <Button type="button" variant="primary" onClick={create}><Plus aria-hidden="true" size={15} />{t.text(tab === "environments" ? "createEnvironment" : "publishBlueprint")}</Button> : null}</div>
+    <div className="pc-toolbar__actions">{canCreate ? <Button type="button" variant="primary" onClick={create}><Plus aria-hidden="true" size={15} />{t.text(tab === "environments" ? "createEnvironment" : "publishBlueprint")}</Button> : null}</div>
   </div>;
 }
 
@@ -124,20 +128,21 @@ function EnvironmentTable({ state, data, t, retry, select }: { state: LoadState<
     { id: "owner", header: t.text("owner"), cell: ({ row }) => <code>{row.original.ownerUserId}</code> },
     { id: "status", header: t.text("status"), cell: ({ row }) => <ActiveBadge active={row.original.active} t={t} /> },
     { id: "updated", header: t.text("updated"), cell: ({ row }) => <time dateTime={new Date(row.original.updatedAtMilliseconds).toISOString()}>{t.dateTime(row.original.updatedAtMilliseconds)}</time> },
-    { id: "open", header: t.text("details"), cell: ({ row }) => <Button variant="ghost" aria-label={t.text("openDetails", { id: row.original.environmentId })} onClick={(event) => { event.stopPropagation(); select(row.original); }}><ChevronRight aria-hidden="true" size={17} /></Button> },
   ], [select, t]);
   return <EnvironmentDataTable state={state} data={data} columns={columns} t={t} retry={retry} empty={t.text("emptyEnvironments")} loading={t.text("loadingEnvironments")} rowId={(value) => value.environmentId} select={select} mobile={(value) => <><div><ActiveBadge active={value.active} t={t} /><strong>{value.displayName}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{value.blueprintId}@{value.blueprintVersion}</span><small>{t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }
 
-function BlueprintTable({ state, data, t, retry, select }: { state: LoadState<EnvironmentBlueprintItem>; data: EnvironmentBlueprintItem[]; t: Translator; retry(): void; select(value: EnvironmentBlueprintItem): void }) {
+function BlueprintTable({ state, data, t, retry, select, canCreateEnvironment, useBlueprint }: { state: LoadState<EnvironmentBlueprintItem>; data: EnvironmentBlueprintItem[]; t: Translator; retry(): void; select(value: EnvironmentBlueprintItem): void; canCreateEnvironment: boolean; useBlueprint(value: EnvironmentBlueprintItem): void }) {
   const columns = useMemo<Array<ColumnDef<EnvironmentBlueprintItem>>>(() => [
     { id: "blueprint", header: t.text("blueprint"), cell: ({ row }) => <PrimaryCell primary={row.original.displayName} secondary={`${row.original.blueprintId}@${row.original.version}`} /> },
     { id: "repository", header: t.text("repositoryBindingId"), cell: ({ row }) => <code>{row.original.repositoryBindingId}</code> },
     { id: "runtime", header: t.text("runtime"), cell: ({ row }) => <PrimaryCell primary={row.original.executionProfile} secondary={t.bytes(row.original.workspaceDiskBytes)} /> },
     { id: "agent", header: t.text("codingAgent"), cell: ({ row }) => <PrimaryCell primary={row.original.codingAgentProvider} secondary={t.text(row.original.codingAgentMode)} /> },
     { id: "status", header: t.text("status"), cell: ({ row }) => <ActiveBadge active={row.original.active} t={t} /> },
-    { id: "open", header: t.text("details"), cell: ({ row }) => <Button variant="ghost" aria-label={t.text("openDetails", { id: row.original.blueprintId })} onClick={(event) => { event.stopPropagation(); select(row.original); }}><ChevronRight aria-hidden="true" size={17} /></Button> },
-  ], [select, t]);
+    { id: "actions", header: t.text("actions"), cell: ({ row }) => <RowActions moreLabel={t.text("moreActions")} actions={[
+      ...(canCreateEnvironment && row.original.active ? [{ key: "use", label: t.text("useBlueprint"), onClick: () => useBlueprint(row.original) }] : []),
+    ]} /> },
+  ], [canCreateEnvironment, select, t, useBlueprint]);
   return <EnvironmentDataTable state={state} data={data} columns={columns} t={t} retry={retry} empty={t.text("emptyBlueprints")} loading={t.text("loadingBlueprints")} rowId={(value) => `${value.blueprintId}:${value.version}`} select={select} mobile={(value) => <><div><ActiveBadge active={value.active} t={t} /><strong>{value.displayName}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{value.executionProfile} · {value.codingAgentProvider}</span><small>{value.blueprintId}@{value.version}</small></>} />;
 }
 
@@ -148,7 +153,7 @@ function EnvironmentDataTable<T>({ state, data, columns, t, retry, empty, loadin
   const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
   if (state.loading && !state.value) return <div className="pc-state" aria-live="polite">{loading}</div>;
   if (state.error && !state.value) return <div className="pc-state"><strong>{failureMessage(state.error, t)}</strong><Button onClick={retry}>{t.text("retry")}</Button></div>;
-  return <>{state.error ? <p className="pc-stale" role="status">{t.text("stale")}</p> : null}{data.length === 0 ? <div className="pc-state">{empty}</div> : <>
+  return <>{state.error ? <p className="pc-stale" role="status">{t.text("stale")}</p> : null}{data.length === 0 ? <EmptyResults>{empty}</EmptyResults> : <>
     <div className="pc-table-boundary"><table className="pc-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.map((row) => <tr key={rowId(row.original)} tabIndex={0} onClick={() => select(row.original)} onKeyDown={(event) => { if (event.key === "Enter") select(row.original); }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}</tbody></table></div>
     <div className="pc-mobile-list">{data.map((value) => <Button variant="ghost" type="button" key={rowId(value)} onClick={() => select(value)}>{mobile(value)}</Button>)}</div>
   </>}</>;
@@ -162,11 +167,23 @@ function EnvironmentPagination({ tab, state, environmentQuery, setEnvironmentQue
   const total = state.value?.total ?? 0; const pages = Math.max(1, Math.ceil(total / query.pageSize));
   const start = total === 0 ? 0 : (query.page - 1) * query.pageSize + 1; const end = Math.min(total, query.page * query.pageSize);
   function page(next: number) { if (tab === "environments") setEnvironmentQuery((current) => ({ ...current, page: next })); else setBlueprintQuery((current) => ({ ...current, page: next })); }
-  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><Button disabled={query.page <= 1 || state.loading} onClick={() => page(query.page - 1)}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => page(query.page + 1)}>{t.text("next")}</Button></div></footer>;
+  function pageSize(next: number) { if (tab === "environments") setEnvironmentQuery((current) => ({ ...current, page: 1, pageSize: next })); else setBlueprintQuery((current) => ({ ...current, page: 1, pageSize: next })); }
+  if (!total && query.page === 1) return null;
+  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => pageSize(Number(event.target.value))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => page(query.page - 1)}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => page(query.page + 1)}>{t.text("next")}</Button></div></footer>;
 }
 
-function CreateEnvironmentDialog({ open, host, blueprints, t, close, complete }: { open: boolean; host: PraxisControlHost; blueprints: EnvironmentBlueprintItem[]; t: Translator; close(): void; complete(): void }) {
-  const active = blueprints.filter((value) => value.active);
+function CreateEnvironmentDialog({ open, initialBlueprintKey, host, blueprints, t, close, complete }: { open: boolean; initialBlueprintKey?: string; host: PraxisControlHost; blueprints: EnvironmentBlueprintItem[]; t: Translator; close(): void; complete(): void }) {
+  const [directory, setDirectory] = useState<EnvironmentBlueprintItem[]>();
+  const active = (directory ?? blueprints).filter(value => value.active);
+  useEffect(() => {
+    if (!open) { setDirectory(undefined); return; }
+    if (initialBlueprintKey) setDraft((current) => ({ ...current, blueprintKey: initialBlueprintKey }));
+    const controller = new AbortController();
+    activeBlueprints(host, controller.signal).then(rows => {
+      if (!controller.signal.aborted) setDirectory(rows);
+    }).catch(() => { if (!controller.signal.aborted) setError(new ApiFailure(503, "request_failed")); });
+    return () => controller.abort();
+  }, [host, initialBlueprintKey, open]);
   const [draft, setDraft] = useState({ environmentId: "", displayName: "", blueprintKey: "" });
   const [submitting, setSubmitting] = useState(false); const [error, setError] = useState<ApiFailure>();
   const selected = active.find((value) => `${value.blueprintId}:${value.version}` === draft.blueprintKey);
@@ -180,7 +197,9 @@ function CreateEnvironmentDialog({ open, host, blueprints, t, close, complete }:
   return <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}><DialogContent title={t.text("createEnvironmentTitle")} description={t.text("createEnvironmentDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
     <Field label={t.text("environmentId")} help={t.text("stableIdHelp")} htmlFor="pc-environment-id"><Input id="pc-environment-id" required maxLength={191} autoComplete="off" value={draft.environmentId} onChange={(event) => setDraft({ ...draft, environmentId: event.target.value })} /></Field>
     <Field label={t.text("displayName")} htmlFor="pc-environment-name"><Input id="pc-environment-name" required maxLength={128} autoComplete="off" value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field>
-    <Field label={t.text("blueprint")} help={t.text("blueprintSelectionHelp")} htmlFor="pc-environment-blueprint"><Select id="pc-environment-blueprint" required value={draft.blueprintKey} onChange={(event) => setDraft({ ...draft, blueprintKey: event.target.value })}><SelectOption value="">{t.text("selectBlueprint")}</SelectOption>{active.map((value) => <SelectOption key={`${value.blueprintId}:${value.version}`} value={`${value.blueprintId}:${value.version}`}>{value.displayName} · {value.blueprintId}@{value.version}</SelectOption>)}</Select></Field>
+    <Field label={t.text("blueprint")} help={t.text("blueprintSelectionHelp")} htmlFor="pc-environment-blueprint">{active.length > 5 ? <praxis-choice config={{ inputId: "pc-environment-blueprint", label: t.text("blueprint"), value: draft.blueprintKey, required: true,
+      options: active.map(item => ({ value: item.blueprintId + ":" + item.version, label: item.displayName + " · v" + item.version, detail: item.blueprintId + " · " + item.executionProfile })),
+      onPick: blueprintKey => setDraft({ ...draft, blueprintKey }) }} /> : <Select id="pc-environment-blueprint" required value={draft.blueprintKey} onChange={(event) => setDraft({ ...draft, blueprintKey: event.target.value })}><SelectOption value="">{t.text("selectBlueprint")}</SelectOption>{active.map((value) => <SelectOption key={`${value.blueprintId}:${value.version}`} value={`${value.blueprintId}:${value.version}`}>{value.displayName} · {value.blueprintId}@{value.version}</SelectOption>)}</Select>}</Field>
     {selected ? <div className="pc-form-summary"><strong>{selected.executionProfile}</strong><span>{selected.repositoryBindingId} · {selected.codingAgentProvider} · {t.bytes(selected.workspaceDiskBytes)}</span></div> : null}
     {active.length === 0 ? <p className="pc-inline-error">{t.text("noActiveBlueprint")}</p> : null}
     {error ? <p className="pc-inline-error" role="alert">{mutationFailure(error, t)}</p> : null}
@@ -199,10 +218,11 @@ function PublishBlueprintDialog({ open, host, t, close, complete }: { open: bool
     finally { setSubmitting(false); }
   }
   return <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}><DialogContent title={t.text("publishBlueprintTitle")} description={t.text("publishBlueprintDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
-    <div className="pc-form-section"><h2>{t.text("blueprintIdentity")}</h2><Field label={t.text("blueprintId")} help={t.text("stableIdHelp")} htmlFor="pc-blueprint-id"><Input id="pc-blueprint-id" required maxLength={191} autoComplete="off" value={draft.blueprintId} onChange={(event) => setDraft({ ...draft, blueprintId: event.target.value })} /></Field><Field label={t.text("version")} help={t.text("immutableVersionHelp")} htmlFor="pc-blueprint-version"><Input id="pc-blueprint-version" required type="number" min="1" step="1" value={draft.version} onChange={(event) => setDraft({ ...draft, version: Number(event.target.value) })} /></Field><Field label={t.text("displayName")} htmlFor="pc-blueprint-name"><Input id="pc-blueprint-name" required maxLength={128} value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field></div>
-    <div className="pc-form-section"><h2>{t.text("repositoryAndRuntime")}</h2><Field label={t.text("repositoryBindingId")} htmlFor="pc-blueprint-binding"><Input id="pc-blueprint-binding" required maxLength={191} value={draft.repositoryBindingId} onChange={(event) => setDraft({ ...draft, repositoryBindingId: event.target.value })} /></Field><Field label={t.text("executionProfile")} htmlFor="pc-blueprint-profile"><Input id="pc-blueprint-profile" required maxLength={191} value={draft.executionProfile} onChange={(event) => setDraft({ ...draft, executionProfile: event.target.value })} /></Field><Field label={t.text("workspaceDiskGiB")} htmlFor="pc-blueprint-disk"><Input id="pc-blueprint-disk" required type="number" min="1" step="1" value={draft.workspaceDiskGiB} onChange={(event) => setDraft({ ...draft, workspaceDiskGiB: Number(event.target.value) })} /></Field></div>
-    <div className="pc-form-section"><h2>{t.text("codingAgent")}</h2><Field label={t.text("provider")} htmlFor="pc-blueprint-provider"><Input id="pc-blueprint-provider" required maxLength={128} value={draft.codingAgentProvider} onChange={(event) => setDraft({ ...draft, codingAgentProvider: event.target.value })} /></Field><Field label={t.text("mode")} htmlFor="pc-blueprint-mode"><Select id="pc-blueprint-mode" value={draft.codingAgentMode} onChange={(event) => setDraft({ ...draft, codingAgentMode: event.target.value as CodingAgentMode })}><SelectOption value="auto">{t.text("auto")}</SelectOption><SelectOption value="approve">{t.text("approve")}</SelectOption><SelectOption value="smart_approve">{t.text("smart_approve")}</SelectOption></Select></Field><Field label={t.text("requestedModelId")} help={t.text("modelLabelHelp")} htmlFor="pc-blueprint-model"><Input id="pc-blueprint-model" maxLength={256} value={draft.requestedModelId} onChange={(event) => setDraft({ ...draft, requestedModelId: event.target.value })} /></Field></div>
-    <p className="pc-form-note">{t.text("immutableBlueprintWarning")}</p>{error ? <p className="pc-inline-error" role="alert">{mutationFailure(error, t)}</p> : null}
+    <div className="pc-form-section"><span className="praxis-title"><h2>{t.text("blueprintIdentity")}</h2><praxis-tip label={t.text("blueprintIdentity")} text={t.text("immutableBlueprintWarning")} /></span><Field label={t.text("blueprintId")} help={t.text("stableIdHelp")} htmlFor="pc-blueprint-id"><Input id="pc-blueprint-id" required maxLength={191} autoComplete="off" value={draft.blueprintId} onChange={(event) => setDraft({ ...draft, blueprintId: event.target.value })} /></Field><Field label={t.text("version")} help={t.text("immutableVersionHelp")} htmlFor="pc-blueprint-version"><Input id="pc-blueprint-version" required type="number" min="1" step="1" value={draft.version} onChange={(event) => setDraft({ ...draft, version: Number(event.target.value) })} /></Field><Field label={t.text("displayName")} htmlFor="pc-blueprint-name"><Input id="pc-blueprint-name" required maxLength={128} value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field></div>
+    <div className="pc-form-section"><h2>{t.text("repositoryAndRuntime")}</h2><Field label={t.text("repositoryBindingId")} htmlFor="pc-blueprint-binding">{host.hasCapability(controlRepositoryReadCapability) ? <praxis-choice config={{ inputId: "pc-blueprint-binding", label: t.text("repositoryBindingId"), value: draft.repositoryBindingId,
+      load: signal => bindingOptions(host, signal), required: true, onPick: repositoryBindingId => setDraft({ ...draft, repositoryBindingId }) }} /> : <Input id="pc-blueprint-binding" required maxLength={191} value={draft.repositoryBindingId} onChange={(event) => setDraft({ ...draft, repositoryBindingId: event.target.value })} />}</Field><Field label={t.text("executionProfile")} htmlFor="pc-blueprint-profile"><praxis-choice config={{ inputId: "pc-blueprint-profile", label: t.text("executionProfile"), value: draft.executionProfile, custom: true, load: async signal => distinct(["standard", ...(await profileChoices(host, signal)).map(item => item.value)]), required: true, onPick: executionProfile => setDraft({ ...draft, executionProfile }) }} /></Field><Field label={t.text("workspaceDiskGiB")} htmlFor="pc-blueprint-disk"><Input id="pc-blueprint-disk" required type="number" min="1" step="1" value={draft.workspaceDiskGiB} onChange={(event) => setDraft({ ...draft, workspaceDiskGiB: Number(event.target.value) })} /></Field></div>
+    <div className="pc-form-section"><h2>{t.text("codingAgent")}</h2><Field label={t.text("provider")} htmlFor="pc-blueprint-provider"><praxis-choice config={{ inputId: "pc-blueprint-provider", label: t.text("provider"), value: draft.codingAgentProvider, custom: true, load: async signal => distinct(["codex-acp", ...(await activeBlueprints(host, signal)).map(item => item.codingAgentProvider)]), required: true, onPick: codingAgentProvider => setDraft({ ...draft, codingAgentProvider, requestedModelId: "" }) }} /></Field><Field label={t.text("mode")} htmlFor="pc-blueprint-mode"><Select id="pc-blueprint-mode" value={draft.codingAgentMode} onChange={(event) => setDraft({ ...draft, codingAgentMode: event.target.value as CodingAgentMode })}><SelectOption value="auto">{t.text("auto")}</SelectOption><SelectOption value="approve">{t.text("approve")}</SelectOption><SelectOption value="smart_approve">{t.text("smart_approve")}</SelectOption></Select></Field><Field label={t.text("requestedModelId")} help={t.text("modelLabelHelp")} htmlFor="pc-blueprint-model"><praxis-choice config={{ inputId: "pc-blueprint-model", label: t.text("requestedModelId"), value: draft.requestedModelId, custom: true, load: host.choices?.models, parent: draft.codingAgentProvider, onPick: requestedModelId => setDraft({ ...draft, requestedModelId }) }} /></Field></div>
+    {error ? <p className="pc-inline-error" role="alert">{mutationFailure(error, t)}</p> : null}
     <div className="pc-dialog__actions"><Button type="button" onClick={dismiss} disabled={submitting}>{t.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting}>{t.text(submitting ? "savingEnvironment" : "publishBlueprint")}</Button></div>
   </form></DialogContent></Dialog>;
 }

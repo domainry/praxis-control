@@ -5,7 +5,7 @@ import (
 	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
 
-func runtimeWorkspaceProtocolCommand(command domain.RuntimeWorkspaceCommand) (protocol.RuntimeWorkspaceCommand, error) {
+func runtimeWorkspaceProtocolCommand(command domain.RuntimeWorkspaceCommand, nativeModels NativeModelResolver) (protocol.RuntimeWorkspaceCommand, error) {
 	commandID := protocol.CommandID(command.CommandID)
 	workspaceID := protocol.WorkspaceID(command.WorkspaceID)
 	if commandID == "" || workspaceID == "" {
@@ -35,10 +35,23 @@ func runtimeWorkspaceProtocolCommand(command domain.RuntimeWorkspaceCommand) (pr
 				BindingRevision:     command.Policy.Repository.BindingRevision, CheckoutRevision: checkout, Access: access,
 			}
 		}
-		policy := protocol.RuntimeWorkspacePolicy{
-			Execution: protocol.NewRuntimeExternalAgentRoute(protocol.RuntimeCodingAgentRoute{
+		var execution protocol.RuntimeExecutionRoute
+		if command.Policy.CodingAgentProvider == "praxis-llm-gateway" {
+			if nativeModels == nil {
+				return protocol.RuntimeWorkspaceCommand{}, domain.ErrInvalid
+			}
+			route, ok := nativeModels(command.Policy.RequestedModelID, protocol.CodingAgentMode(command.Policy.CodingAgentMode))
+			if !ok {
+				return protocol.RuntimeWorkspaceCommand{}, domain.ErrInvalid
+			}
+			execution = protocol.NewRuntimeNativeModelRoute(route)
+		} else {
+			execution = protocol.NewRuntimeExternalAgentRoute(protocol.RuntimeCodingAgentRoute{
 				Provider: command.Policy.CodingAgentProvider, Mode: protocol.CodingAgentMode(command.Policy.CodingAgentMode), Model: model,
-			}),
+			})
+		}
+		policy := protocol.RuntimeWorkspacePolicy{
+			Execution:  execution,
 			Repository: repository, WorkspaceDiskBytes: command.Policy.WorkspaceDiskBytes,
 		}
 		return protocol.NewEnsureRuntimeWorkspaceCommand(protocol.EnsureRuntimeWorkspaceCommand{

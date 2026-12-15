@@ -1,8 +1,10 @@
+import { profileChoices } from "./choices";
+import { EmptyResults, PageIntro } from "./components/PageIntro";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
-import { ChevronRight, RefreshCw, ShieldCheck } from "lucide-react";
+import { ChevronRight, RefreshCw } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
-import { ApiFailure, listRuntimes, listWorkspaces, type DriverKind, type Page, type PageQuery, type RuntimeItem, type RuntimeState, type SortField, type WorkspaceItem, type WorkspaceState } from "./project-client";
-import { Badge, Button, Dialog, Input, Select, SelectOption, SheetContent } from "./components/ui";
+import { ApiFailure, listRuntimes, listWorkspaces, workspaceStateOptions, type DriverKind, type Page, type PageQuery, type RuntimeItem, type RuntimeState, type SortField, type WorkspaceItem, type WorkspaceState } from "./project-client";
+import { Badge, Button, Dialog, Input, RowActions, Select, SelectOption, SheetContent } from "./components/ui";
 import type { PraxisControlHost } from "./contracts";
 import { translator, type Translator } from "./i18n";
 
@@ -67,16 +69,16 @@ export function ControlResourcesPage({ host }: { host: PraxisControlHost }) {
 
   return <main className="pc-page">
     <header className="pc-page__header">
-      <div><p className="pc-eyebrow">{t.text("eyebrow")}</p><h1>{t.text("title")}</h1><p>{t.text("description")}</p></div>
+      <PageIntro title={t.text("title")} description={t.text("description")}
+        help={t.text("tenantBoundary")} scope={t.text("tenantBoundaryDescription")} />
       <Button onClick={() => setAttempt((value) => value + 1)} disabled={activeState.loading}><RefreshCw aria-hidden="true" size={15} />{t.text("refresh")}</Button>
     </header>
-    <section className="pc-boundary"><ShieldCheck aria-hidden="true" size={19} /><div><strong>{t.text("tenantBoundary")}</strong><span>{t.text("tenantBoundaryDescription")}</span></div></section>
-    <div className="pc-tabs" role="tablist" aria-label={t.text("title")}> 
-      <Button variant="ghost" role="tab" aria-selected={tab === "runtimes"} onClick={() => switchTab("runtimes")}>{t.text("runtimes")}</Button>
-      <Button variant="ghost" role="tab" aria-selected={tab === "workspaces"} onClick={() => switchTab("workspaces")}>{t.text("workspaces")}</Button>
+    <div data-praxis-tabs role="tablist" aria-label={t.text("title")}>
+      <Button variant="ghost" role="tab" id="resource-runtimes" aria-controls="resource-panel" tabIndex={tab === "runtimes" ? 0 : -1} aria-selected={tab === "runtimes"} onClick={() => switchTab("runtimes")}>{t.text("runtimes")}</Button>
+      <Button variant="ghost" role="tab" id="resource-workspaces" aria-controls="resource-panel" tabIndex={tab === "workspaces" ? 0 : -1} aria-selected={tab === "workspaces"} onClick={() => switchTab("workspaces")}>{t.text("workspaces")}</Button>
     </div>
-    <section className="pc-workspace" role="tabpanel">
-      <FilterToolbar tab={tab} query={query} draft={draft} setDraft={(value) => { setDraft(value); setFilterError(false); }} filterError={filterError} setQuery={setQuery} apply={applyFilters} clear={clearFilters} t={t} />
+    <section className="pc-workspace" id="resource-panel" role="tabpanel" aria-labelledby={`resource-${tab}`}>
+      <FilterToolbar host={host} tab={tab} query={query} draft={draft} setDraft={(value) => { setDraft(value); setFilterError(false); }} filterError={filterError} setQuery={setQuery} apply={applyFilters} clear={clearFilters} t={t} />
       {tab === "runtimes" ? <RuntimeTable state={runtimeState} query={query} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedRuntime} /> :
         <WorkspaceTable state={workspaceState} query={query} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedWorkspace} />}
       {tab === "runtimes" ? <Pagination state={runtimeState} query={query} setQuery={setQuery} t={t} /> : <Pagination state={workspaceState} query={query} setQuery={setQuery} t={t} />}
@@ -86,20 +88,22 @@ export function ControlResourcesPage({ host }: { host: PraxisControlHost }) {
   </main>;
 }
 
-function FilterToolbar({ tab, query, draft, setDraft, filterError, setQuery, apply, clear, t }: {
+function FilterToolbar({ host, tab, query, draft, setDraft, filterError, setQuery, apply, clear, t }: {
+  host: PraxisControlHost;
   tab: ResourceTab; query: PageQuery; draft: { state: string; driver: string; userId: string; executionProfile: string };
   setDraft(value: { state: string; driver: string; userId: string; executionProfile: string }): void; filterError: boolean;
   setQuery(value: React.SetStateAction<PageQuery>): void; apply(event: React.FormEvent): void; clear(): void; t: Translator;
 }) {
   const runtimeStates: RuntimeState[] = ["provisioning", "ready", "stopping", "stopped", "failed"];
-  const workspaceStates: WorkspaceState[] = ["active", "deleting"];
   const update = (key: keyof typeof draft, value: string) => setDraft({ ...draft, [key]: value });
   return <form className="pc-toolbar" onSubmit={apply} aria-label={t.text(tab === "runtimes" ? "runtimeFilters" : "workspaceFilters")}>
     <div className="pc-filter-grid">
-      <label><span>{t.text("state")}</span><Select value={draft.state} onChange={(event) => update("state", event.target.value)}><SelectOption value="">{t.text("allStates")}</SelectOption>{(tab === "runtimes" ? runtimeStates : workspaceStates).map((value) => <SelectOption key={value} value={value}>{t.text(value)}</SelectOption>)}</Select></label>
+      <label><span>{t.text("state")}</span><Select value={draft.state} onChange={(event) => update("state", event.target.value)}><SelectOption value="">{t.text("allStates")}</SelectOption>{(tab === "runtimes" ? runtimeStates : workspaceStateOptions).map((value) => <SelectOption key={value} value={value}>{t.text(value)}</SelectOption>)}</Select></label>
       {tab === "runtimes" ? <label><span>{t.text("driver")}</span><Select value={draft.driver} onChange={(event) => update("driver", event.target.value)}><SelectOption value="">{t.text("allDrivers")}</SelectOption>{(["local_docker", "remote_docker", "kubernetes"] as DriverKind[]).map((value) => <SelectOption key={value} value={value}>{t.text(value)}</SelectOption>)}</Select></label> : null}
-      <label><span>{t.text("userId")}</span><Input value={draft.userId} aria-invalid={filterError || undefined} maxLength={191} onChange={(event) => update("userId", event.target.value)} placeholder={t.text("filterUserPlaceholder")} /></label>
-      <label><span>{t.text("executionProfile")}</span><Input value={draft.executionProfile} aria-invalid={filterError || undefined} maxLength={191} onChange={(event) => update("executionProfile", event.target.value)} placeholder={t.text("filterProfilePlaceholder")} /></label>
+      <label><span>{t.text("userId")}</span>{host.choices?.members ? <praxis-choice config={{ label: t.text("userId"), value: draft.userId, load: host.choices.members, custom: true, placeholder: t.text("filterUserPlaceholder"),
+        onPick: userId => { setDraft({ ...draft, userId }); } }} /> : <Input value={draft.userId} aria-invalid={filterError || undefined} maxLength={191} onChange={(event) => update("userId", event.target.value)} placeholder={t.text("filterUserPlaceholder")} />}</label>
+      <label><span>{t.text("executionProfile")}</span><praxis-choice config={{ label: t.text("executionProfile"), value: draft.executionProfile, placeholder: t.text("filterProfilePlaceholder"), custom: true,
+        load: signal => profileChoices(host, signal), onPick: executionProfile => setDraft({ ...draft, executionProfile }) }} /></label>
     </div>
     <div className="pc-toolbar__controls">
       <label><span>{t.text("sortBy")}</span><Select value={query.sort} onChange={(event) => setQuery((current) => ({ ...current, page: 1, sort: event.target.value as SortField }))}><SelectOption value="updated_at">{t.text("updated")}</SelectOption><SelectOption value="created_at">{t.text("created")}</SelectOption><SelectOption value="state">{t.text("state")}</SelectOption><SelectOption value="user_id">{t.text("userId")}</SelectOption></Select></label>
@@ -118,7 +122,6 @@ function RuntimeTable({ state, query, t, retry, select }: { state: LoadState<Run
     { id: "driver", header: t.text("driver"), cell: ({ row }) => t.text(row.original.driver) },
     { id: "resources", header: t.text("resources"), cell: ({ row }) => `${t.number(row.original.cpuCount)} ${t.text("cpu")} · ${t.bytes(row.original.memoryBytes)}` },
     { id: "updated", header: t.text("updated"), cell: ({ row }) => <time dateTime={new Date(row.original.updatedAtMilliseconds).toISOString()}>{t.dateTime(row.original.updatedAtMilliseconds)}</time> },
-    { id: "open", header: t.text("details"), cell: ({ row }) => <Button variant="ghost" aria-label={t.text("openDetails", { id: row.original.runtimeId })} onClick={(event) => { event.stopPropagation(); select(row.original); }}><ChevronRight aria-hidden="true" size={17} /></Button> },
   ], [select, t]);
   return <ResourceTable data={state.value?.items ?? []} columns={columns} state={state} query={query} empty={t.text("emptyRuntimes")} loading={t.text("loadingRuntimes")} t={t} retry={retry} rowId={(value) => value.runtimeId} select={select} mobile={(value) => <><div><StateBadge value={value.state} t={t} /><strong>{value.runtimeId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{value.userId} · {t.text(value.driver)}</span><small>{t.number(value.cpuCount)} {t.text("cpu")} · {t.bytes(value.memoryBytes)} · {t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }
@@ -130,7 +133,6 @@ function WorkspaceTable({ state, query, t, retry, select }: { state: LoadState<W
     { id: "runtime", header: t.text("runtime"), cell: ({ row }) => <code>{row.original.runtimeId}</code> },
     { id: "status", header: t.text("status"), cell: ({ row }) => <StateBadge value={row.original.state} t={t} /> },
     { id: "updated", header: t.text("updated"), cell: ({ row }) => <time dateTime={new Date(row.original.updatedAtMilliseconds).toISOString()}>{t.dateTime(row.original.updatedAtMilliseconds)}</time> },
-    { id: "open", header: t.text("details"), cell: ({ row }) => <Button variant="ghost" aria-label={t.text("openDetails", { id: row.original.workspaceId })} onClick={(event) => { event.stopPropagation(); select(row.original); }}><ChevronRight aria-hidden="true" size={17} /></Button> },
   ], [select, t]);
   return <ResourceTable data={state.value?.items ?? []} columns={columns} state={state} query={query} empty={t.text("emptyWorkspaces")} loading={t.text("loadingWorkspaces")} t={t} retry={retry} rowId={(value) => value.workspaceId} select={select} mobile={(value) => <><div><StateBadge value={value.state} t={t} /><strong>{value.workspaceId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{value.userId} · {value.runtimeId}</span><small>{value.executionProfile} · {t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }
@@ -140,23 +142,28 @@ function ResourceTable<T>({ data, columns, state, empty, loading, t, retry, rowI
   rowId(value: T): string; select(value: T): void; mobile(value: T): React.ReactNode;
 }) {
   const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
-  const blockingError = state.error && !state.value;
+  if (state.loading && !state.value) return <div className="pc-state" role="status">{loading}</div>;
+  if (state.error && !state.value) return <div className="pc-state" role="alert">
+    <strong>{failureText(state.error, t)}</strong>
+    {state.error.status !== 403 && <Button variant="ghost" onClick={retry}>{t.text("retry")}</Button>}
+  </div>;
+
   return <div className="pc-table-region" aria-busy={state.loading}>
     {state.error && state.value ? <div className="pc-stale" role="status">{t.text("stale")} <Button variant="ghost" onClick={retry}>{t.text("retry")}</Button></div> : null}
+    {data.length === 0 ? <EmptyResults>{empty}</EmptyResults> : <>
     <div className="pc-table-boundary"><table className="pc-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>
-      {state.loading && !state.value ? <StateRow columns={columns.length} text={loading} /> : null}
-      {blockingError ? <StateRow columns={columns.length} text={failureText(state.error, t)} action={state.error?.status === 403 ? undefined : t.text("retry")} onAction={retry} /> : null}
-      {!state.loading && !state.error && data.length === 0 ? <StateRow columns={columns.length} text={empty} /> : null}
       {table.getRowModel().rows.map((row) => <tr key={rowId(row.original)} tabIndex={0} onClick={() => select(row.original)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(row.original); } }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}
     </tbody></table></div>
-    <div className="pc-mobile-list">{!state.loading && !blockingError && data.length === 0 ? <p className="pc-state">{empty}</p> : data.map((value) => <Button variant="ghost" key={rowId(value)} onClick={() => select(value)}>{mobile(value)}</Button>)}</div>
+    <div className="pc-mobile-list">{data.map((value) => <Button variant="ghost" key={rowId(value)} onClick={() => select(value)}>{mobile(value)}</Button>)}</div>
+    </>}
   </div>;
 }
 
 function Pagination<T>({ state, query, setQuery, t }: { state: LoadState<T>; query: PageQuery; setQuery(value: React.SetStateAction<PageQuery>): void; t: Translator }) {
   const total = state.value?.total ?? 0; const pages = Math.max(1, Math.ceil(total / query.pageSize));
   const start = total === 0 ? 0 : (query.page - 1) * query.pageSize + 1; const end = Math.min(total, query.page * query.pageSize);
-  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery((current) => ({ ...current, page: 1, pageSize: Number(event.target.value) }))}><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page - 1 }))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page + 1 }))}>{t.text("next")}</Button></div></footer>;
+  if (!total && query.page === 1) return null;
+  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery((current) => ({ ...current, page: 1, pageSize: Number(event.target.value) }))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page - 1 }))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page + 1 }))}>{t.text("next")}</Button></div></footer>;
 }
 
 function RuntimeSheet({ value, host, t, close }: { value?: RuntimeItem; host: PraxisControlHost; t: Translator; close(): void }) {
@@ -199,8 +206,7 @@ function WorkspaceSheet({ value, t, close }: { value?: WorkspaceItem; t: Transla
 
 function DetailSection({ title, values }: { title: string; values: Array<[string, string]> }) { return <section className="pc-detail-section"><h2>{title}</h2><dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></section>; }
 function PrimaryCell({ primary, secondary }: { primary: string; secondary: string }) { return <span className="pc-primary-cell"><strong>{primary}</strong><small>{secondary}</small></span>; }
-function StateBadge({ value, t }: { value: RuntimeState | WorkspaceState; t: Translator }) { const tone = value === "ready" || value === "active" ? "success" : value === "failed" ? "danger" : value === "provisioning" || value === "stopping" || value === "deleting" ? "warning" : "neutral"; return <Badge tone={tone}>{t.text(value)}</Badge>; }
-function StateRow({ columns, text, action, onAction }: { columns: number; text: string; action?: string; onAction?(): void }) { return <tr><td colSpan={columns}><div className="pc-state">{text}{action && onAction ? <Button variant="ghost" onClick={onAction}>{action}</Button> : null}</div></td></tr>; }
+function StateBadge({ value, t }: { value: RuntimeState | WorkspaceState; t: Translator }) { const tone = value === "ready" ? "success" : value === "failed" || value === "unavailable" ? "danger" : ["pending", "starting", "provisioning", "stopping", "deleting"].includes(value) ? "warning" : "neutral"; return <Badge tone={tone}>{t.text(value)}</Badge>; }
 function failureState<T>(current: LoadState<T>, error: unknown): LoadState<T> { const failure = error instanceof ApiFailure ? error : new ApiFailure(503, "request_failed"); return { ...current, value: failure.status === 401 || failure.status === 403 ? undefined : current.value, loading: false, error: failure }; }
 function failureText(error: ApiFailure | undefined, t: Translator): string { if (error?.status === 403) return t.text("forbidden"); if (error?.status === 429) return t.text("rateLimited"); return t.text("loadFailed"); }
 function validFilterIdentifier(value: string): boolean { return /^[\p{L}\p{N}][\p{L}\p{N}_.:-]{0,190}$/u.test(value); }

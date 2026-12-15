@@ -2,11 +2,11 @@
   "schema": "praxis-console-source-module-v1",
   "module_key": "praxis-control",
   "owner_service": "praxis-control",
-  "version": "0.5.0",
+  "version": "0.5.6",
   "shell_contract_version": "praxis-console-shell-v1",
-  "frontend_entry": "/praxis/modules/praxis-control/0.5.0/praxis-control-module.v0.5.0.js",
-  "content_digest_sha256": "9c0cf77efef8afb797acc66aad595aab41b24266a78c776daa60cdb734f34b31",
-  "integrity": "sha256-nAz3fv74r7eXrMZqrVlaq0GyQmanjHdtqmDNtzTzSzE=",
+  "frontend_entry": "/praxis/modules/praxis-control/0.5.6/praxis-control-module.v0.5.6.js",
+  "content_digest_sha256": "3cf5cc87da2430f54836954b534e186670163aaa4439428b86672780e2f4b565",
+  "integrity": "sha256-PPXMh9okMPVINpVLU04YZnAWOqpEOUKLhmcngOL0tWU=",
   "routes": [
     {
       "path": "/code/resources",
@@ -129,7 +129,7 @@
       "icon": "shield-check",
       "labels": {
         "en-US": "Tool policy",
-        "zh-CN": "工具策略",
+        "zh-CN": "工具审批规则",
         "ja-JP": "ツールポリシー"
       },
       "required_capabilities": [

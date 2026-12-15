@@ -17,7 +17,7 @@ test("Tool Policy page keeps editing in a dialog and submits an optimistic tenan
   assert.ok((await screen.findAllByText("rule-workspace-read")).length >= 1);
   fireEvent.click(screen.getByRole("button", { name: "Edit policy" }));
   const dialog = await screen.findByRole("dialog");
-  assert.equal(dialog.textContent?.includes("Rule order does not change precedence"), true);
+  assert.equal(Array.from(dialog.querySelectorAll("praxis-tip")).some((tip) => tip.getAttribute("text")?.includes("Rule order does not change precedence")), true);
   const defaultActionTrigger = screen.getByLabelText("Default action");
   fireEvent.keyDown(defaultActionTrigger, { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: "Deny" }));

@@ -35,7 +35,10 @@ func (registry *Registry) ExecuteWorkspaceCommand(
 	runtimeID string,
 	command domain.RuntimeWorkspaceCommand,
 ) (domain.RuntimeWorkspaceCommandResult, error) {
-	request, err := runtimeWorkspaceProtocolCommand(command)
+	registry.mutex.RLock()
+	resolver := registry.nativeModelResolver
+	registry.mutex.RUnlock()
+	request, err := runtimeWorkspaceProtocolCommand(command, resolver)
 	if err != nil {
 		return domain.RuntimeWorkspaceCommandResult{}, ErrRuntimeRequestRejected
 	}

@@ -112,6 +112,17 @@ func wakeRuntime(
 	spec domain.RuntimeSpec,
 	now time.Time,
 ) error {
+	return requestRuntimeStart(ctx, executor, renderer, spec, domain.StateStopped, now)
+}
+
+func requestRuntimeStart(
+	ctx context.Context,
+	executor commandExecutor,
+	renderer query.Renderer,
+	spec domain.RuntimeSpec,
+	from domain.RuntimeState,
+	now time.Time,
+) error {
 	if ctx == nil || executor == nil || spec.Validate() != nil || now.IsZero() {
 		return domain.ErrInvalid
 	}
@@ -121,7 +132,7 @@ func wakeRuntime(
 			query.Equal("tenant_id", spec.TenantID), query.Equal("runtime_id", string(spec.RuntimeID)),
 			query.Equal("owner_key", string(spec.OwnerKey)), query.Equal("driver", string(spec.Driver)),
 			query.Equal("node_id", string(spec.NodeID)), query.Equal("fencing_revision", int64(spec.FencingRevision)),
-			query.Equal("state", string(domain.StateStopped)),
+			query.Equal("state", string(from)),
 		)).Build()
 	if err != nil {
 		return err

@@ -20,6 +20,7 @@ export interface BrokerRequest {
 }
 
 export interface PraxisControlHost {
+  choices?: Partial<Record<"members" | "models" | "gitSecrets" | "gitGrants", import("./choice").ChoiceSource>>;
   locale: string;
   hasCapability(capability: string): boolean;
   request(input: BrokerRequest): Promise<Response>;

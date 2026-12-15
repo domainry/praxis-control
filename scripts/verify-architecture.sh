@@ -101,7 +101,7 @@ for required in \
   "$repository_root/frontend/src/EnvironmentManagementPage.tsx" \
   "$repository_root/frontend/src/SessionLocatorPage.tsx" \
   "$backend_root/internal/httpapi/frontendmodule/assets/module.json" \
-  "$backend_root/internal/httpapi/frontendmodule/assets/praxis-control-module.v0.5.0.js"; do
+  "$backend_root/internal/httpapi/frontendmodule/assets/praxis-control-module.v0.5.3.js"; do
   if [[ ! -f "$required" ]]; then
     echo "required Source Owner artifact is missing: $required" >&2
     exit 1

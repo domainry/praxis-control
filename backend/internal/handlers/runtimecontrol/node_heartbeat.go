@@ -14,7 +14,7 @@ import (
 type NodeCommandCapabilities interface {
 	LoadNodeRegistration(context.Context, domain.NodeID) (domain.NodeRegistration, error)
 	ResolveRuntimeAssignment(context.Context, domain.RuntimeID, domain.OwnerKey, domain.NodeID, uint64) (domain.Owner, domain.RuntimeSpec, error)
-	CommitNodeHeartbeat(context.Context, domain.NodeHeartbeatCommit) error
+	CommitNodeHeartbeat(context.Context, domain.NodeHeartbeatCommit) ([]domain.RuntimeSpec, error)
 	ListNodeSnapshotCommands(context.Context, domain.NodeID, uint16) ([]SnapshotDispatch, error)
 	IssueSnapshotUpload(context.Context, SnapshotDispatch, time.Time) (domain.ArtifactUploadCapability, error)
 	MarkNodeSnapshotCommandsDelivered(context.Context, domain.NodeID, []string, time.Time) error
@@ -166,16 +166,17 @@ func ProcessNodeHeartbeat(
 		return domain.NodeHeartbeatResult{}, err
 	}
 	durableCommands = append(durableCommands, relay...)
-	durableCommands = append(durableCommands, renewalCommands(request, now)...)
 	if err := capabilities.MarkNodeCommandsDelivered(ctx, request.NodeID, runtimeDelivered, now); err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
 	if err := capabilities.MarkNodeSnapshotCommandsDelivered(ctx, request.NodeID, snapshotDelivered, now); err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
-	if err := capabilities.CommitNodeHeartbeat(ctx, commit); err != nil {
+	missing, err := capabilities.CommitNodeHeartbeat(ctx, commit)
+	if err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
+	durableCommands = append(durableCommands, renewalCommands(request, missing, now)...)
 	connections.ReplaceNodeConnections(request.NodeID, publishedConnections)
 	return domain.NodeHeartbeatResult{AcknowledgedSequence: request.Sequence, AcknowledgedAt: now.UTC(), Commands: durableCommands}, nil
 }
@@ -363,28 +364,33 @@ func buildDurableNodeCommand(
 	return domain.NodeCommand{Kind: domain.NodeCommandRuntime, Runtime: value}, nil
 }
 
-func renewalCommands(request domain.NodeHeartbeatRequest, now time.Time) []domain.NodeCommand {
+func renewalCommands(request domain.NodeHeartbeatRequest, missing []domain.RuntimeSpec, now time.Time) []domain.NodeCommand {
 	now = now.UTC()
-	commands := make([]domain.NodeCommand, 0, len(request.ActiveLeases))
+	commands := make([]domain.NodeCommand, 0, len(request.ActiveLeases)+len(missing))
 	issuedAt := now.Truncate(30 * time.Second)
 	expiresAt := issuedAt.Add(2 * time.Minute)
-	for _, lease := range request.ActiveLeases {
-		if lease.ExpiresAt.After(now.Add(time.Minute)) {
-			continue
-		}
-		digest := sha256.Sum256([]byte("praxis-runtime-lease-renewal-v1\x00" + string(request.NodeID) + "\x00" + string(lease.RuntimeID) + "\x00" +
-			strconv.FormatUint(lease.FencingRevision, 10) + "\x00" + strconv.FormatInt(issuedAt.UnixMilli(), 10)))
+	issue := func(runtimeID domain.RuntimeID, ownerKey domain.OwnerKey, revision uint64) {
+		digest := sha256.Sum256([]byte("praxis-runtime-lease-renewal-v1\x00" + string(request.NodeID) + "\x00" + string(runtimeID) + "\x00" +
+			strconv.FormatUint(revision, 10) + "\x00" + strconv.FormatInt(issuedAt.UnixMilli(), 10)))
 		identifier := base64.RawURLEncoding.EncodeToString(digest[:18])
 		commands = append(commands, domain.NodeCommand{
 			Kind: domain.NodeCommandRuntime,
 			Runtime: domain.RuntimeNodeCommand{
 				Action: domain.RuntimeNodeRenew, CommandID: "cmd_" + identifier,
 				Lease: domain.RuntimeLease{
-					LeaseID: "lease_" + identifier, OwnerKey: lease.OwnerKey, RuntimeID: lease.RuntimeID,
-					NodeID: request.NodeID, FencingRevision: lease.FencingRevision, IssuedAt: issuedAt, ExpiresAt: expiresAt,
+					LeaseID: "lease_" + identifier, OwnerKey: ownerKey, RuntimeID: runtimeID,
+					NodeID: request.NodeID, FencingRevision: revision, IssuedAt: issuedAt, ExpiresAt: expiresAt,
 				},
 			},
 		})
+	}
+	for _, lease := range request.ActiveLeases {
+		if !lease.ExpiresAt.After(now.Add(time.Minute)) {
+			issue(lease.RuntimeID, lease.OwnerKey, lease.FencingRevision)
+		}
+	}
+	for _, assignment := range missing {
+		issue(assignment.RuntimeID, assignment.OwnerKey, assignment.FencingRevision)
 	}
 	return commands
 }

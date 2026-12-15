@@ -1,7 +1,9 @@
+import { connectionOptions } from "./choices";
+import { EmptyResults, PageIntro } from "./components/PageIntro";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
-import { ChevronRight, Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
-import { Badge, Button, Checkbox, Dialog, DialogContent, Field, Input, Select, SelectOption, SheetContent } from "./components/ui";
+import { Badge, Button, Checkbox, Dialog, DialogContent, Field, Input, RowActions, Select, SelectOption, SheetContent } from "./components/ui";
 import {
   ApiFailure, createGitConnection, createRepositoryBinding, createRepositoryIdempotencyKey, listGitConnections, listRepositoryBindings,
   type ActiveFilter, type GitConnectionItem, type GitConnectionQuery, type GitConnectionSortField, type GitProvider, type Page,
@@ -35,6 +37,7 @@ export function RepositoryManagementPage({ host }: { host: PraxisControlHost }) 
   const [selectedBinding, setSelectedBinding] = useState<RepositoryBindingItem>();
   const [connectionDialog, setConnectionDialog] = useState(false);
   const [bindingDialog, setBindingDialog] = useState(false);
+  const [initialBindingConnectionId, setInitialBindingConnectionId] = useState<string>();
   const [success, setSuccess] = useState<"connection" | "binding">();
   const [attempt, setAttempt] = useState(0);
 
@@ -87,28 +90,28 @@ export function RepositoryManagementPage({ host }: { host: PraxisControlHost }) 
 
   return <main className="pc-page">
     <header className="pc-page__header">
-      <div><p className="pc-eyebrow">{t.text("repositoryEyebrow")}</p><h1>{t.text("repositoryTitle")}</h1><p>{t.text("repositoryDescription")}</p></div>
+      <PageIntro title={t.text("repositoryTitle")} description={t.text("repositoryDescription")}
+        help={t.text("repositoryBoundary")} scope={t.text("repositoryBoundaryDescription")} />
       <Button onClick={() => setAttempt((value) => value + 1)} disabled={activeState.loading}><RefreshCw aria-hidden="true" size={15} />{t.text("refresh")}</Button>
     </header>
-    <section className="pc-boundary"><ShieldCheck aria-hidden="true" size={19} /><div><strong>{t.text("repositoryBoundary")}</strong><span>{t.text("repositoryBoundaryDescription")}</span></div></section>
     {success ? <p className="pc-success" role="status">{t.text(success === "connection" ? "connectionCreated" : "bindingCreated")}</p> : null}
-    <div className="pc-tabs" role="tablist" aria-label={t.text("repositoryTitle")}> 
-      <Button variant="ghost" role="tab" aria-selected={tab === "connections"} onClick={() => switchTab("connections")}>{t.text("connections")}</Button>
-      <Button variant="ghost" role="tab" aria-selected={tab === "bindings"} onClick={() => switchTab("bindings")}>{t.text("bindings")}</Button>
+    <div data-praxis-tabs role="tablist" aria-label={t.text("repositoryTitle")}>
+      <Button variant="ghost" role="tab" id="repository-connections" aria-controls="repository-panel" tabIndex={tab === "connections" ? 0 : -1} aria-selected={tab === "connections"} onClick={() => switchTab("connections")}>{t.text("connections")}</Button>
+      <Button variant="ghost" role="tab" id="repository-bindings" aria-controls="repository-panel" tabIndex={tab === "bindings" ? 0 : -1} aria-selected={tab === "bindings"} onClick={() => switchTab("bindings")}>{t.text("bindings")}</Button>
     </div>
-    <section className="pc-workspace" role="tabpanel">
+    <section className="pc-workspace" id="repository-panel" role="tabpanel" aria-labelledby={`repository-${tab}`}>
       {tab === "connections" ? <>
         <ConnectionToolbar draft={connectionDraft} setDraft={setConnectionDraft} query={connectionQuery} setQuery={setConnectionQuery} apply={applyConnectionFilters} clear={() => { setConnectionDraft(emptyConnectionDraft); setConnectionQuery((current) => ({ ...current, page: 1, provider: undefined, active: undefined })); }} canCreate={canCreateConnection} create={() => setConnectionDialog(true)} t={t} />
-        <ConnectionTable state={connectionState} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedConnection} />
+        <ConnectionTable state={connectionState} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedConnection} canCreateBinding={canCreateBinding} bindConnection={(connection) => { setInitialBindingConnectionId(connection.connectionId); setBindingDialog(true); }} />
         <RepositoryPagination state={connectionState} query={connectionQuery} setQuery={setConnectionQuery} t={t} />
       </> : <>
-        <BindingToolbar draft={bindingDraft} setDraft={setBindingDraft} query={bindingQuery} setQuery={setBindingQuery} apply={applyBindingFilters} clear={() => { setBindingDraft(emptyBindingDraft); setBindingQuery((current) => ({ ...current, page: 1, connectionId: undefined, access: undefined, active: undefined })); }} canCreate={canCreateBinding} create={() => setBindingDialog(true)} t={t} />
+        <BindingToolbar host={host} draft={bindingDraft} setDraft={setBindingDraft} query={bindingQuery} setQuery={setBindingQuery} apply={applyBindingFilters} clear={() => { setBindingDraft(emptyBindingDraft); setBindingQuery((current) => ({ ...current, page: 1, connectionId: undefined, access: undefined, active: undefined })); }} canCreate={canCreateBinding} create={() => { setInitialBindingConnectionId(undefined); setBindingDialog(true); }} t={t} />
         <BindingTable state={bindingState} t={t} retry={() => setAttempt((value) => value + 1)} select={setSelectedBinding} />
         <RepositoryPagination state={bindingState} query={bindingQuery} setQuery={setBindingQuery} t={t} />
       </>}
     </section>
     <CreateConnectionDialog open={connectionDialog} host={host} t={t} close={() => setConnectionDialog(false)} complete={() => { setConnectionDialog(false); setSuccess("connection"); setTab("connections"); setConnectionQuery((current) => ({ ...current, page: 1 })); setAttempt((value) => value + 1); }} />
-    <CreateBindingDialog open={bindingDialog} host={host} t={t} close={() => setBindingDialog(false)} complete={() => { setBindingDialog(false); setSuccess("binding"); setTab("bindings"); setBindingQuery((current) => ({ ...current, page: 1 })); setAttempt((value) => value + 1); }} />
+    <CreateBindingDialog open={bindingDialog} initialConnectionId={initialBindingConnectionId} host={host} t={t} close={() => { setBindingDialog(false); setInitialBindingConnectionId(undefined); }} complete={() => { setBindingDialog(false); setInitialBindingConnectionId(undefined); setSuccess("binding"); setTab("bindings"); setBindingQuery((current) => ({ ...current, page: 1 })); setAttempt((value) => value + 1); }} />
     <ConnectionSheet value={selectedConnection} t={t} close={() => setSelectedConnection(undefined)} />
     <BindingSheet value={selectedBinding} t={t} close={() => setSelectedBinding(undefined)} />
   </main>;
@@ -119,7 +122,7 @@ function ConnectionToolbar({ draft, setDraft, query, setQuery, apply, clear, can
   apply(event: React.FormEvent): void; clear(): void; canCreate: boolean; create(): void; t: Translator;
 }) {
   return <form className="pc-toolbar" onSubmit={apply} aria-label={t.text("connectionFilters")}>
-    <div className="pc-filter-grid pc-filter-grid--repository">
+    <div className="pc-filter-grid">
       <label><span>{t.text("provider")}</span><Select value={draft.provider} onChange={(event) => setDraft({ ...draft, provider: event.target.value })}><SelectOption value="">{t.text("allProviders")}</SelectOption>{(["github", "gitlab", "gitea", "public"] as GitProvider[]).map((value) => <SelectOption value={value} key={value}>{t.text(value)}</SelectOption>)}</Select></label>
       <label><span>{t.text("status")}</span><Select value={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.value })}><SelectOption value="">{t.text("allStatuses")}</SelectOption><SelectOption value="true">{t.text("enabled")}</SelectOption><SelectOption value="false">{t.text("disabled")}</SelectOption></Select></label>
       <label><span>{t.text("sortBy")}</span><Select value={query.sort} onChange={(event) => setQuery((current) => ({ ...current, page: 1, sort: event.target.value as GitConnectionSortField }))}><SelectOption value="updated_at">{t.text("updated")}</SelectOption><SelectOption value="created_at">{t.text("created")}</SelectOption><SelectOption value="connection_id">{t.text("connectionId")}</SelectOption><SelectOption value="provider">{t.text("provider")}</SelectOption></Select></label>
@@ -129,14 +132,16 @@ function ConnectionToolbar({ draft, setDraft, query, setQuery, apply, clear, can
   </form>;
 }
 
-function BindingToolbar({ draft, setDraft, query, setQuery, apply, clear, canCreate, create, t }: {
+function BindingToolbar({ host, draft, setDraft, query, setQuery, apply, clear, canCreate, create, t }: {
+  host: PraxisControlHost;
   draft: BindingDraft; setDraft(value: BindingDraft): void; query: RepositoryBindingQuery; setQuery(value: React.SetStateAction<RepositoryBindingQuery>): void;
   apply(event: React.FormEvent): void; clear(): void; canCreate: boolean; create(): void; t: Translator;
 }) {
   const invalid = Boolean(draft.connectionId.trim()) && !validIdentifier(draft.connectionId.trim());
   return <form className="pc-toolbar" onSubmit={apply} aria-label={t.text("bindingFilters")}>
     <div className="pc-filter-grid">
-      <label><span>{t.text("connectionId")}</span><Input value={draft.connectionId} maxLength={191} aria-invalid={invalid || undefined} onChange={(event) => setDraft({ ...draft, connectionId: event.target.value })} placeholder={t.text("exactConnectionId")} /></label>
+      <label><span>{t.text("connectionId")}</span><praxis-choice config={{ label: t.text("connectionId"), value: draft.connectionId, custom: true,
+      load: signal => connectionOptions(host, signal, false), onPick: connectionId => setDraft({ ...draft, connectionId }) }} /></label>
       <label><span>{t.text("access")}</span><Select value={draft.access} onChange={(event) => setDraft({ ...draft, access: event.target.value })}><SelectOption value="">{t.text("allAccessModes")}</SelectOption><SelectOption value="read_only">{t.text("read_only")}</SelectOption><SelectOption value="read_write">{t.text("read_write")}</SelectOption></Select></label>
       <label><span>{t.text("status")}</span><Select value={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.value })}><SelectOption value="">{t.text("allStatuses")}</SelectOption><SelectOption value="true">{t.text("enabled")}</SelectOption><SelectOption value="false">{t.text("disabled")}</SelectOption></Select></label>
       <label><span>{t.text("sortBy")}</span><Select value={query.sort} onChange={(event) => setQuery((current) => ({ ...current, page: 1, sort: event.target.value as RepositoryBindingSortField }))}><SelectOption value="updated_at">{t.text("updated")}</SelectOption><SelectOption value="created_at">{t.text("created")}</SelectOption><SelectOption value="repository_path">{t.text("repositoryPath")}</SelectOption><SelectOption value="access">{t.text("access")}</SelectOption></Select></label>
@@ -146,7 +151,7 @@ function BindingToolbar({ draft, setDraft, query, setQuery, apply, clear, canCre
   </form>;
 }
 
-function ConnectionTable({ state, t, retry, select }: { state: LoadState<GitConnectionItem>; t: Translator; retry(): void; select(value: GitConnectionItem): void }) {
+function ConnectionTable({ state, t, retry, select, canCreateBinding, bindConnection }: { state: LoadState<GitConnectionItem>; t: Translator; retry(): void; select(value: GitConnectionItem): void; canCreateBinding: boolean; bindConnection(value: GitConnectionItem): void }) {
   const columns = useMemo<Array<ColumnDef<GitConnectionItem>>>(() => [
     { id: "connection", header: t.text("connectionId"), cell: ({ row }) => <PrimaryCell primary={row.original.connectionId} secondary={row.original.revision} /> },
     { id: "provider", header: t.text("provider"), cell: ({ row }) => t.text(row.original.provider) },
@@ -154,8 +159,10 @@ function ConnectionTable({ state, t, retry, select }: { state: LoadState<GitConn
     { id: "credential", header: t.text("credentialState"), cell: ({ row }) => <Badge tone={row.original.credentialConfigured ? "success" : "neutral"}>{t.text(row.original.credentialConfigured ? "credentialConfigured" : "noCredential")}</Badge> },
     { id: "status", header: t.text("status"), cell: ({ row }) => <ActiveBadge active={row.original.active} t={t} /> },
     { id: "updated", header: t.text("updated"), cell: ({ row }) => <time dateTime={new Date(row.original.updatedAtMilliseconds).toISOString()}>{t.dateTime(row.original.updatedAtMilliseconds)}</time> },
-    { id: "open", header: t.text("details"), cell: ({ row }) => <Button variant="ghost" aria-label={t.text("openDetails", { id: row.original.connectionId })} onClick={(event) => { event.stopPropagation(); select(row.original); }}><ChevronRight aria-hidden="true" size={17} /></Button> },
-  ], [select, t]);
+    { id: "actions", header: t.text("actions"), cell: ({ row }) => <RowActions moreLabel={t.text("moreActions")} actions={[
+      ...(canCreateBinding && row.original.active ? [{ key: "bind", label: t.text("bindRepository"), onClick: () => bindConnection(row.original) }] : []),
+    ]} /> },
+  ], [bindConnection, canCreateBinding, select, t]);
   return <RepositoryTable state={state} columns={columns} t={t} retry={retry} empty={t.text("emptyConnections")} loading={t.text("loadingConnections")} rowId={(value) => value.connectionId} select={select} mobile={(value) => <><div><ActiveBadge active={value.active} t={t} /><strong>{value.connectionId}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{t.text(value.provider)} · {value.upstreamOrigin}</span><small>{t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }
 
@@ -167,7 +174,6 @@ function BindingTable({ state, t, retry, select }: { state: LoadState<Repository
     { id: "access", header: t.text("access"), cell: ({ row }) => <Badge tone={row.original.access === "read_write" ? "warning" : "neutral"}>{t.text(row.original.access)}</Badge> },
     { id: "status", header: t.text("status"), cell: ({ row }) => <ActiveBadge active={row.original.active} t={t} /> },
     { id: "updated", header: t.text("updated"), cell: ({ row }) => <time dateTime={new Date(row.original.updatedAtMilliseconds).toISOString()}>{t.dateTime(row.original.updatedAtMilliseconds)}</time> },
-    { id: "open", header: t.text("details"), cell: ({ row }) => <Button variant="ghost" aria-label={t.text("openDetails", { id: row.original.repositoryBindingId })} onClick={(event) => { event.stopPropagation(); select(row.original); }}><ChevronRight aria-hidden="true" size={17} /></Button> },
   ], [select, t]);
   return <RepositoryTable state={state} columns={columns} t={t} retry={retry} empty={t.text("emptyBindings")} loading={t.text("loadingBindings")} rowId={(value) => value.repositoryBindingId} select={select} mobile={(value) => <><div><ActiveBadge active={value.active} t={t} /><strong>{value.repositoryPath}</strong><ChevronRight aria-hidden="true" size={17} /></div><span>{value.connectionId} · {t.text(value.access)}</span><small>{t.dateTime(value.updatedAtMilliseconds)}</small></>} />;
 }
@@ -178,23 +184,28 @@ function RepositoryTable<T>({ state, columns, t, retry, empty, loading, rowId, s
 }) {
   const data = state.value?.items ?? [];
   const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
-  const blockingError = state.error && !state.value;
+  if (state.loading && !state.value) return <div className="pc-state" role="status">{loading}</div>;
+  if (state.error && !state.value) return <div className="pc-state" role="alert">
+    <strong>{repositoryFailureText(state.error, t)}</strong>
+    {state.error.status !== 403 && <Button variant="ghost" onClick={retry}>{t.text("retry")}</Button>}
+  </div>;
+
   return <div className="pc-table-region" aria-busy={state.loading}>
     {state.error && state.value ? <div className="pc-stale" role="status">{t.text("stale")} <Button variant="ghost" onClick={retry}>{t.text("retry")}</Button></div> : null}
+    {data.length === 0 ? <EmptyResults>{empty}</EmptyResults> : <>
     <div className="pc-table-boundary"><table className="pc-table"><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>
-      {state.loading && !state.value ? <StateRow columns={columns.length} text={loading} /> : null}
-      {blockingError ? <StateRow columns={columns.length} text={repositoryFailureText(state.error, t)} action={state.error?.status === 403 ? undefined : t.text("retry")} onAction={retry} /> : null}
-      {!state.loading && !state.error && data.length === 0 ? <StateRow columns={columns.length} text={empty} /> : null}
       {table.getRowModel().rows.map((row) => <tr key={rowId(row.original)} tabIndex={0} onClick={() => select(row.original)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(row.original); } }}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>)}
     </tbody></table></div>
-    <div className="pc-mobile-list">{!state.loading && !blockingError && data.length === 0 ? <p className="pc-state">{empty}</p> : data.map((value) => <Button variant="ghost" key={rowId(value)} onClick={() => select(value)}>{mobile(value)}</Button>)}</div>
+    <div className="pc-mobile-list">{data.map((value) => <Button variant="ghost" key={rowId(value)} onClick={() => select(value)}>{mobile(value)}</Button>)}</div>
+    </>}
   </div>;
 }
 
 function RepositoryPagination<T, Q extends { page: number; pageSize: number }>({ state, query, setQuery, t }: { state: LoadState<T>; query: Q; setQuery(value: React.SetStateAction<Q>): void; t: Translator }) {
   const total = state.value?.total ?? 0; const pages = Math.max(1, Math.ceil(total / query.pageSize));
   const start = total === 0 ? 0 : (query.page - 1) * query.pageSize + 1; const end = Math.min(total, query.page * query.pageSize);
-  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery((current) => ({ ...current, page: 1, pageSize: Number(event.target.value) }))}><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page - 1 }))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page + 1 }))}>{t.text("next")}</Button></div></footer>;
+  if (!total && query.page === 1) return null;
+  return <footer className="pc-pagination"><span>{t.text("pageSummary", { start: t.number(start), end: t.number(end), total: t.number(total) })}</span><div className="pc-pagination__controls"><label><span>{t.text("rowsPerPage")}</span><Select value={query.pageSize} onChange={(event) => setQuery((current) => ({ ...current, page: 1, pageSize: Number(event.target.value) }))}><SelectOption value="10">10</SelectOption><SelectOption value="20">20</SelectOption><SelectOption value="25">25</SelectOption><SelectOption value="50">50</SelectOption><SelectOption value="100">100</SelectOption></Select></label><Button disabled={query.page <= 1 || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page - 1 }))}>{t.text("previous")}</Button><span>{t.text("pageNumber", { page: query.page, pages })}</span><Button disabled={query.page >= pages || state.loading} onClick={() => setQuery((current) => ({ ...current, page: current.page + 1 }))}>{t.text("next")}</Button></div></footer>;
 }
 
 function CreateConnectionDialog({ open, host, t, close, complete }: { open: boolean; host: PraxisControlHost; t: Translator; close(): void; complete(): void }) {
@@ -211,21 +222,28 @@ function CreateConnectionDialog({ open, host, t, close, complete }: { open: bool
   }
   return <Dialog open={open} onOpenChange={changeOpen}><DialogContent title={t.text("newConnectionTitle")} description={t.text("newConnectionDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
     <Field label={t.text("connectionId")} help={t.text("connectionIdHelp")} htmlFor="pc-new-connection-id"><Input id="pc-new-connection-id" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.connectionId} onChange={(event) => setDraft({ ...draft, connectionId: event.target.value })} /></Field>
-    <Field label={t.text("provider")} htmlFor="pc-new-provider"><Select id="pc-new-provider" value={draft.provider} onChange={(event) => { const provider = event.target.value as GitProvider; setDraft({ ...draft, provider, ...(provider === "public" ? { credentialSecretId: "", credentialGrantId: "" } : {}) }); }}>{(["github", "gitlab", "gitea", "public"] as GitProvider[]).map((value) => <SelectOption value={value} key={value}>{t.text(value)}</SelectOption>)}</Select></Field>
+    <Field label={t.text("provider")} help={draft.provider === "public" ? t.text("publicConnectionHelp") : undefined} htmlFor="pc-new-provider"><Select id="pc-new-provider" value={draft.provider} onChange={(event) => { const provider = event.target.value as GitProvider; const defaults = { github: "https://github.com", gitlab: "https://gitlab.com", gitea: "", public: "" };
+      const standard = !draft.upstreamOrigin || draft.upstreamOrigin === defaults[draft.provider];
+      setDraft({ ...draft, provider, upstreamOrigin: standard ? defaults[provider] : draft.upstreamOrigin, credentialSecretId: "", credentialGrantId: "" }); }}>{(["github", "gitlab", "gitea", "public"] as GitProvider[]).map((value) => <SelectOption value={value} key={value}>{t.text(value)}</SelectOption>)}</Select></Field>
     <Field label={t.text("upstreamOrigin")} help={t.text("upstreamOriginHelp")} htmlFor="pc-new-origin"><Input id="pc-new-origin" required type="url" maxLength={1024} autoComplete="off" spellCheck={false} value={draft.upstreamOrigin} onChange={(event) => setDraft({ ...draft, upstreamOrigin: event.target.value })} /></Field>
     {draft.provider !== "public" ? <>
-      <Field label={t.text("credentialSecretId")} help={t.text("credentialReferenceHelp")} htmlFor="pc-new-secret"><Input id="pc-new-secret" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.credentialSecretId} onChange={(event) => setDraft({ ...draft, credentialSecretId: event.target.value })} /></Field>
-      <Field label={t.text("credentialGrantId")} help={t.text("credentialReferenceHelp")} htmlFor="pc-new-grant"><Input id="pc-new-grant" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.credentialGrantId} onChange={(event) => setDraft({ ...draft, credentialGrantId: event.target.value })} /></Field>
-    </> : <p className="pc-form-note">{t.text("publicConnectionHelp")}</p>}
-    <label className="pc-checkbox"><Checkbox checked={draft.active} onCheckedChange={(active) => setDraft({ ...draft, active })} /><span><strong>{t.text("enableConnection")}</strong><small>{t.text("enableConnectionHelp")}</small></span></label>
+      <Field label={t.text("credentialSecretId")} help={t.text("credentialReferenceHelp")} htmlFor="pc-new-secret">{host.choices?.gitSecrets ? <praxis-choice config={{ inputId: "pc-new-secret", label: t.text("credentialSecretId"), value: draft.credentialSecretId, required: true, custom: true,
+        load: host.choices.gitSecrets, onPick: credentialSecretId => setDraft({ ...draft, credentialSecretId, credentialGrantId: "" }) }} /> : <Input id="pc-new-secret" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.credentialSecretId} onChange={(event) => setDraft({ ...draft, credentialSecretId: event.target.value })} />}</Field>
+      <Field label={t.text("credentialGrantId")} help={t.text("credentialReferenceHelp")} htmlFor="pc-new-grant">{host.choices?.gitGrants ? <praxis-choice config={{ inputId: "pc-new-grant", label: t.text("credentialGrantId"), value: draft.credentialGrantId, required: true, custom: true,
+        load: host.choices.gitGrants, parent: draft.credentialSecretId, disabled: !draft.credentialSecretId, onPick: credentialGrantId => setDraft({ ...draft, credentialGrantId }) }} /> : <Input id="pc-new-grant" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.credentialGrantId} onChange={(event) => setDraft({ ...draft, credentialGrantId: event.target.value })} />}</Field>
+    </> : null}
+    <div className="pc-checkbox"><Checkbox id="pc-new-connection-active" checked={draft.active} onCheckedChange={(active) => setDraft({ ...draft, active })} /><span className="praxis-title"><label htmlFor="pc-new-connection-active"><strong>{t.text("enableConnection")}</strong></label><praxis-tip label={t.text("enableConnection")} text={t.text("enableConnectionHelp")} /></span></div>
     {error ? <p className="pc-inline-error" role="alert">{repositoryMutationFailure(error, t)}</p> : null}
     <div className="pc-dialog__actions"><Button type="button" onClick={dismiss} disabled={submitting}>{t.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting}>{t.text(submitting ? "savingRepository" : "createConnection")}</Button></div>
   </form></DialogContent></Dialog>;
 }
 
-function CreateBindingDialog({ open, host, t, close, complete }: { open: boolean; host: PraxisControlHost; t: Translator; close(): void; complete(): void }) {
+function CreateBindingDialog({ open, initialConnectionId, host, t, close, complete }: { open: boolean; initialConnectionId?: string; host: PraxisControlHost; t: Translator; close(): void; complete(): void }) {
   const [draft, setDraft] = useState({ repositoryBindingId: "", connectionId: "", repositoryPath: "", defaultBranch: "main", access: "read_only" as RepositoryAccess, active: true });
   const [submitting, setSubmitting] = useState(false); const [error, setError] = useState<ApiFailure>();
+  useEffect(() => {
+    if (open && initialConnectionId) setDraft((current) => ({ ...current, connectionId: initialConnectionId }));
+  }, [initialConnectionId, open]);
   function clearDraft() { setDraft({ repositoryBindingId: "", connectionId: "", repositoryPath: "", defaultBranch: "main", access: "read_only", active: true }); }
   function dismiss() { if (!submitting) { clearDraft(); setError(undefined); close(); } }
   function changeOpen(next: boolean) { if (!next) dismiss(); }
@@ -237,11 +255,12 @@ function CreateBindingDialog({ open, host, t, close, complete }: { open: boolean
   }
   return <Dialog open={open} onOpenChange={changeOpen}><DialogContent title={t.text("newBindingTitle")} description={t.text("newBindingDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
     <Field label={t.text("repositoryBindingId")} help={t.text("bindingIdHelp")} htmlFor="pc-new-binding-id"><Input id="pc-new-binding-id" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.repositoryBindingId} onChange={(event) => setDraft({ ...draft, repositoryBindingId: event.target.value })} /></Field>
-    <Field label={t.text("connectionId")} help={t.text("bindingConnectionHelp")} htmlFor="pc-binding-connection"><Input id="pc-binding-connection" required maxLength={191} autoComplete="off" spellCheck={false} value={draft.connectionId} onChange={(event) => setDraft({ ...draft, connectionId: event.target.value })} /></Field>
+    <Field label={t.text("connectionId")} help={t.text("bindingConnectionHelp")} htmlFor="pc-binding-connection"><praxis-choice config={{ inputId: "pc-binding-connection", label: t.text("connectionId"), value: draft.connectionId, required: true,
+      load: signal => connectionOptions(host, signal, true), onPick: connectionId => setDraft({ ...draft, connectionId }) }} /></Field>
     <Field label={t.text("repositoryPath")} help={t.text("repositoryPathHelp")} htmlFor="pc-repository-path"><Input id="pc-repository-path" required maxLength={512} autoComplete="off" spellCheck={false} placeholder={t.text("repositoryPathPlaceholder")} value={draft.repositoryPath} onChange={(event) => setDraft({ ...draft, repositoryPath: event.target.value })} /></Field>
     <Field label={t.text("defaultBranch")} help={t.text("defaultBranchHelp")} htmlFor="pc-default-branch"><Input id="pc-default-branch" maxLength={255} autoComplete="off" spellCheck={false} value={draft.defaultBranch} onChange={(event) => setDraft({ ...draft, defaultBranch: event.target.value })} /></Field>
     <Field label={t.text("access")} help={t.text("accessHelp")} htmlFor="pc-binding-access"><Select id="pc-binding-access" value={draft.access} onChange={(event) => setDraft({ ...draft, access: event.target.value as RepositoryAccess })}><SelectOption value="read_only">{t.text("read_only")}</SelectOption><SelectOption value="read_write">{t.text("read_write")}</SelectOption></Select></Field>
-    <label className="pc-checkbox"><Checkbox checked={draft.active} onCheckedChange={(active) => setDraft({ ...draft, active })} /><span><strong>{t.text("enableBinding")}</strong><small>{t.text("enableBindingHelp")}</small></span></label>
+    <div className="pc-checkbox"><Checkbox id="pc-new-binding-active" checked={draft.active} onCheckedChange={(active) => setDraft({ ...draft, active })} /><span className="praxis-title"><label htmlFor="pc-new-binding-active"><strong>{t.text("enableBinding")}</strong></label><praxis-tip label={t.text("enableBinding")} text={t.text("enableBindingHelp")} /></span></div>
     {error ? <p className="pc-inline-error" role="alert">{repositoryMutationFailure(error, t)}</p> : null}
     <div className="pc-dialog__actions"><Button type="button" onClick={dismiss} disabled={submitting}>{t.text("cancel")}</Button><Button type="submit" variant="primary" disabled={submitting}>{t.text(submitting ? "savingRepository" : "createBinding")}</Button></div>
   </form></DialogContent></Dialog>;
@@ -258,7 +277,6 @@ function BindingSheet({ value, t, close }: { value?: RepositoryBindingItem; t: T
 function DetailSection({ title, values }: { title: string; values: Array<[string, string]> }) { return <section className="pc-detail-section"><h2>{title}</h2><dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></section>; }
 function PrimaryCell({ primary, secondary }: { primary: string; secondary: string }) { return <div className="pc-primary-cell"><strong>{primary}</strong><small>{secondary}</small></div>; }
 function ActiveBadge({ active, t }: { active: boolean; t: Translator }) { return <Badge tone={active ? "success" : "neutral"}>{t.text(active ? "enabled" : "disabled")}</Badge>; }
-function StateRow({ columns, text, action, onAction }: { columns: number; text: string; action?: string; onAction?: () => void }) { return <tr><td colSpan={columns}><div className="pc-state"><span>{text}</span>{action && onAction ? <Button variant="ghost" onClick={onAction}>{action}</Button> : null}</div></td></tr>; }
 function repositoryFailureState<T>(current: LoadState<T>, error: unknown): LoadState<T> { return { ...current, loading: false, error: error instanceof ApiFailure ? error : new ApiFailure(503, "request_failed") }; }
 function repositoryFailureText(error: ApiFailure | undefined, t: Translator): string { if (error?.status === 403) return t.text("repositoryForbidden"); if (error?.status === 429) return t.text("rateLimited"); return t.text("repositoryLoadFailed"); }
 function repositoryMutationFailure(error: ApiFailure, t: Translator): string { if (error.status === 403) return t.text("repositoryManageForbidden"); if (error.status === 409) return t.text("repositoryConflict"); if (error.status === 429) return t.text("rateLimited"); if (error.status === 400) return t.text("repositoryInvalid"); return t.text("repositoryCreateFailed"); }

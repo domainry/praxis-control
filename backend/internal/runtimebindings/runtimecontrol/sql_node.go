@@ -107,13 +107,13 @@ func (repository *SQLRepository) RegisterNode(
 	return transaction.Commit(ctx)
 }
 
-func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value domain.NodeHeartbeatCommit) (returnedErr error) {
+func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value domain.NodeHeartbeatCommit) (missing []domain.RuntimeSpec, returnedErr error) {
 	if repository == nil || ctx == nil || value.Validate() != nil || value.Sequence > math.MaxInt64 || value.ExpectedSequence > math.MaxInt64 {
-		return domain.ErrInvalid
+		return nil, domain.ErrInvalid
 	}
 	transaction, err := repository.profile.BeginWrite(ctx, repository.database)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() {
 		if returnedErr != nil {
@@ -123,10 +123,10 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 	deleteStatement, deleteArguments, err := query.NewDeleteBuilder(repository.renderer, launchReceiptTable).
 		Where(query.Equal("node_id", string(value.NodeID))).Build()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := transaction.ExecContext(ctx, deleteStatement, deleteArguments...); err != nil {
-		return err
+		return nil, err
 	}
 	for _, receipt := range value.LaunchReceipts {
 		statement, arguments, err := query.NewInsertBuilder(repository.renderer, launchReceiptTable).Columns(
@@ -138,13 +138,19 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 			receipt.NetworkID, receipt.LaunchedAt.UTC().UnixMilli(), receipt.ObservedAt.UTC().UnixMilli(),
 		).Build()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := transaction.ExecContext(ctx, statement, arguments...); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	candidates, err := nodeRecoveryCandidates(ctx, transaction, repository.renderer, value)
+	if err != nil {
+		return nil, err
+	}
 	for _, observation := range value.RuntimeObservations {
+		spec, recoverable := candidates[observation.RuntimeID]
+		delete(candidates, observation.RuntimeID)
 		var supersededBy domain.RuntimeCommandKind
 		switch observation.State {
 		case domain.StateReady:
@@ -155,23 +161,32 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 		if supersededBy != "" {
 			outstanding, err := outstandingRuntimeCommand(ctx, transaction, repository.renderer, observation, supersededBy)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if outstanding {
 				continue
 			}
 		}
+		if recoverable && observation.State == domain.StateStopped {
+			if spec.Accepts(observation) != nil {
+				return nil, domain.ErrObservationDrift
+			}
+			if err := requestRuntimeStart(ctx, transaction, repository.renderer, spec, domain.StateReady, value.ObservedAt); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		statement, arguments, err := buildObservationUpdate(repository.renderer, observation)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		result, err := transaction.ExecContext(ctx, statement, arguments...)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		changed, err := result.RowsAffected()
 		if err != nil || changed != 1 {
-			return domain.ErrObservationDrift
+			return nil, domain.ErrObservationDrift
 		}
 	}
 	statement, arguments, err := query.NewUpdateBuilder(repository.renderer, nodeTable).
@@ -179,17 +194,68 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 		Set("last_seen_at_ms", value.ObservedAt.UTC().UnixMilli()).Set("updated_at_ms", value.ObservedAt.UTC().UnixMilli()).
 		Where(query.And(query.Equal("node_id", string(value.NodeID)), query.Equal("heartbeat_sequence", int64(value.ExpectedSequence)))).Build()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	result, err := transaction.ExecContext(ctx, statement, arguments...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	changed, err := result.RowsAffected()
 	if err != nil || changed != 1 {
-		return handlers.ErrNodeAuthentication
+		return nil, handlers.ErrNodeAuthentication
 	}
-	return transaction.Commit(ctx)
+	if err := transaction.Commit(ctx); err != nil {
+		return nil, err
+	}
+	for _, spec := range candidates {
+		missing = append(missing, spec)
+	}
+	return missing, nil
+}
+
+// A signed heartbeat can omit expired leases. Only Control's current assignments
+// with a workspace requesting service may be recovered. EXISTS keeps shared
+// runtimes independent of the number of workspaces.
+func nodeRecoveryCandidates(ctx context.Context, tx interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, renderer query.Renderer, heartbeat domain.NodeHeartbeatCommit) (map[domain.RuntimeID]domain.RuntimeSpec, error) {
+	conditions := []query.Predicate{
+		query.Equal("node_id", string(heartbeat.NodeID)),
+		query.Equal("driver", string(domain.DriverRemoteDocker)),
+		query.Equal("state", string(domain.StateReady)),
+		query.Exists(workspaceTable, query.And(
+			query.EqualExpressions(query.QualifiedColumn(workspaceTable, "tenant_id"), query.QualifiedColumn(runtimeTable, "tenant_id")),
+			query.EqualExpressions(query.QualifiedColumn(workspaceTable, "owner_key"), query.QualifiedColumn(runtimeTable, "owner_key")),
+			query.EqualValue(query.QualifiedColumn(workspaceTable, "desired_state"), string(domain.WorkspaceDesiredReady)),
+		)),
+	}
+	observed := make([]any, 0, len(heartbeat.RuntimeObservations))
+	for _, observation := range heartbeat.RuntimeObservations {
+		if observation.State != domain.StateStopped {
+			observed = append(observed, string(observation.RuntimeID))
+		}
+	}
+	if len(observed) != 0 {
+		conditions = append(conditions, query.NotIn("runtime_id", observed...))
+	}
+	statement, args, err := query.NewSelectBuilder(renderer, runtimeTable).Columns(runtimeColumns...).Where(query.And(conditions...)).Build()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	candidates := make(map[domain.RuntimeID]domain.RuntimeSpec)
+	for rows.Next() {
+		spec, _, err := scanRuntime(rows)
+		if err != nil {
+			return nil, err
+		}
+		candidates[spec.RuntimeID] = spec
+	}
+	return candidates, rows.Err()
 }
 
 func outstandingRuntimeCommand(

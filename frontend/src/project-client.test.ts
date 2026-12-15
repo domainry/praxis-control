@@ -16,6 +16,15 @@ test("runtime parser accepts the low-sensitivity projection and rejects leaked a
   }
 });
 
+test("workspace projections accept the lifecycle states defined by Runtime Control", () => {
+  const states = ["pending", "starting", "ready", "stopping", "stopped", "sleeping", "unavailable", "failed", "deleting"];
+  const page = { page: 1, page_size: 25, total: 1 };
+  for (const state of states) {
+    assert.equal(parseWorkspacePage({ ...page, items: [{ ...workspaceWire, state }] }).items[0]?.state, state);
+  }
+  assert.throws(() => parseWorkspacePage({ ...page, items: [{ ...workspaceWire, state: "invalid" }] }), ApiFailure);
+});
+
 test("workspace parser binds the relative path to the workspace and rejects host paths", () => {
   assert.equal(parseWorkspacePage({ items: [workspaceWire], page: 1, page_size: 25, total: 1 }).items[0]?.workspaceId, "workspace-a");
   assert.throws(() => parseWorkspacePage({ items: [{ ...workspaceWire, relative_path: "/var/lib/workspace-a" }], page: 1, page_size: 25, total: 1 }), ApiFailure);

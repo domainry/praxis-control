@@ -11,7 +11,7 @@ test("resource page loads tenant-derived runtime data and opens a read-only shee
   render(<ControlResourcesPage host={hostWith(requests)} />);
   assert.ok((await screen.findAllByText("runtime-a")).length >= 1);
   assert.equal(screen.queryByText("tenant-a"), null);
-  const trigger = screen.getByRole("button", { name: "Open details for runtime-a" });
+  const trigger = screen.getAllByText("runtime-a")[0]!.closest("tr")!;
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("dialog");
   assert.equal(dialog.textContent?.includes("Internal endpoints and credentials are never exposed"), true);
@@ -41,7 +41,7 @@ test("workspace tab requests only the workspace endpoint and opens its sheet", a
   await screen.findAllByText("runtime-a");
   fireEvent.click(screen.getByRole("tab", { name: "Workspaces" }));
   assert.ok((await screen.findAllByText("workspace-a")).length >= 1);
-  fireEvent.click(screen.getByRole("button", { name: "Open details for workspace-a" }));
+  fireEvent.click(screen.getAllByText("workspace-a")[0]!.closest("tr")!);
   const dialog = await screen.findByRole("dialog");
   assert.equal(dialog.textContent?.includes("/workspaces/workspace-a"), true);
   assert.equal(requests.some((request) => request.path.startsWith("/api/control-management/v1/workspaces?")), true);

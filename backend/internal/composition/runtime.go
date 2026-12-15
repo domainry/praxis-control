@@ -51,6 +51,7 @@ func Run(options Options) error {
 	if err != nil {
 		return err
 	}
+	connectionRegistry.SetNativeModelResolver(options.Runtime.NativeModelRoute)
 	guard, err := guardclient.Open(options.Guard)
 	if err != nil {
 		return err

@@ -9,5 +9,5 @@ export const runtimeWire = {
 
 export const workspaceWire = {
   workspace_id: "workspace-a", runtime_id: "runtime-a", user_id: "user-a", execution_profile: "standard",
-  relative_path: "/workspaces/workspace-a", state: "active", created_at_ms: 1_796_770_800_000, updated_at_ms: 1_796_774_400_000,
+  relative_path: "/workspaces/workspace-a", state: "ready", created_at_ms: 1_796_770_800_000, updated_at_ms: 1_796_774_400_000,
 };
