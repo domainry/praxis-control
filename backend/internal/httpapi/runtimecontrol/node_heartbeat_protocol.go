@@ -193,7 +193,7 @@ func nodeProtocolRuntimeCommand(value domain.RuntimeNodeCommand) (protocol.NodeC
 	switch value.Action {
 	case domain.RuntimeNodeCreate:
 		lifecycle = protocol.NewCreateRuntimeCommand(protocol.CreateRuntimeCommand{
-			CommandID: commandID, Lease: lease,
+			CommandID: commandID, Lease: lease, Traceparent: value.Traceparent,
 			Spec: protocol.RuntimeSpec{
 				Driver: protocol.RuntimeDriverDocker,
 				Image:  protocol.OCIImage{Reference: value.Spec.Image.Reference, Digest: value.Spec.Image.Digest},
@@ -206,7 +206,7 @@ func nodeProtocolRuntimeCommand(value domain.RuntimeNodeCommand) (protocol.NodeC
 		})
 	case domain.RuntimeNodeStart:
 		lifecycle = protocol.NewStartRuntimeCommand(protocol.StartRuntimeCommand{
-			CommandID: commandID, Lease: lease,
+			CommandID: commandID, Lease: lease, Traceparent: value.Traceparent,
 			Identity: protocol.RuntimeIdentityBootstrap{
 				IdentityEndpoint: value.Identity.IdentityEndpoint, BootstrapID: value.Identity.BootstrapID,
 				BootstrapSecret: value.Identity.BootstrapSecret, Audience: value.Identity.Audience,
@@ -215,13 +215,13 @@ func nodeProtocolRuntimeCommand(value domain.RuntimeNodeCommand) (protocol.NodeC
 			},
 		})
 	case domain.RuntimeNodeRenew:
-		lifecycle = protocol.NewRenewRuntimeLeaseCommand(protocol.RenewRuntimeLeaseCommand{CommandID: commandID, Lease: lease})
+		lifecycle = protocol.NewRenewRuntimeLeaseCommand(protocol.RenewRuntimeLeaseCommand{CommandID: commandID, Lease: lease, Traceparent: value.Traceparent})
 	case domain.RuntimeNodeStop:
 		lifecycle = protocol.NewStopRuntimeCommand(protocol.StopRuntimeCommand{
-			CommandID: commandID, Lease: lease, Reason: value.Reason, Sleep: value.Sleep,
+			CommandID: commandID, Lease: lease, Reason: value.Reason, Sleep: value.Sleep, Traceparent: value.Traceparent,
 		})
 	case domain.RuntimeNodeDelete:
-		lifecycle = protocol.NewDeleteRuntimeCommand(protocol.DeleteRuntimeCommand{CommandID: commandID, Lease: lease})
+		lifecycle = protocol.NewDeleteRuntimeCommand(protocol.DeleteRuntimeCommand{CommandID: commandID, Lease: lease, Traceparent: value.Traceparent})
 	default:
 		return protocol.NodeCommand{}, domain.ErrInvalid
 	}
