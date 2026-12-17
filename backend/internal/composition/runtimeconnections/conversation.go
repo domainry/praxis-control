@@ -408,7 +408,7 @@ func (registry *Registry) runtimeRequestWithAuthority(
 	if input != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := runtimeHTTPClient().Do(request)
+	response, err := registry.doRuntimeRequest(connection, request)
 	if err != nil {
 		return 0, ErrRuntimeConnectionUnavailable
 	}

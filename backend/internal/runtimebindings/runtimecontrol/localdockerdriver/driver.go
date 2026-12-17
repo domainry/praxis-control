@@ -589,3 +589,24 @@ func lowerHex(value string) bool {
 }
 
 var _ handlers.RuntimeDriverCapabilities = (*Driver)(nil)
+
+// ConfirmRemoved distinguishes a missing container from a failed Docker daemon.
+func (driver *Driver) ConfirmRemoved(ctx context.Context, id domain.Identity) error {
+	if driver == nil || id.Validate() != nil {
+		return domain.ErrInvalid
+	}
+	names, err := namesFor(id)
+	if err != nil {
+		return err
+	}
+	out, err := driver.runner.Run(ctx, nil, "ps", "--all", "--format", "{{.Names}}")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Fields(string(out)) {
+		if name == names.container {
+			return domain.ErrObservationDrift
+		}
+	}
+	return nil
+}

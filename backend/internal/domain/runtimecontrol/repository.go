@@ -79,6 +79,7 @@ func NewGitProviderConnection(tenantID, connectionID string, provider GitProvide
 }
 
 type RepositoryBinding struct {
+	CredentialGrantID   string
 	TenantID            string
 	RepositoryBindingID string
 	ConnectionID        string
@@ -98,10 +99,21 @@ func (value RepositoryBinding) HasValidRepositoryConfig() bool {
 }
 
 func (value RepositoryBinding) Validate() error {
-	if !value.HasValidIdentity() || !value.HasValidRepositoryConfig() || !validPolicyRevision(value.Revision) {
+	if (value.CredentialGrantID != "" && !validIdentifier(value.CredentialGrantID)) || !value.HasValidIdentity() || !value.HasValidRepositoryConfig() || !validPolicyRevision(value.Revision) {
 		return ErrInvalid
 	}
 	return nil
+}
+
+// A grant authorizes one binding revision, never every repository on the connection.
+func (value RepositoryBinding) MatchesCredentials(connection GitProviderConnection) bool {
+	if value.TenantID != connection.TenantID || value.ConnectionID != connection.ConnectionID {
+		return false
+	}
+	if connection.Provider == GitProviderPublic {
+		return value.CredentialGrantID == ""
+	}
+	return validIdentifier(value.CredentialGrantID) && value.CredentialGrantID != connection.CredentialGrantID
 }
 
 func NewRepositoryBinding(tenantID, bindingID, connectionID, repositoryPath, defaultBranch string, access RepositoryAccess, active bool) (RepositoryBinding, error) {
@@ -173,4 +185,9 @@ func repositoryRevision(parts ...string) string {
 		_, _ = hash.Write([]byte{0})
 	}
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
+}
+
+// Discovery is authorized before a secret grant ID exists. Bind it to the immutable destination.
+func (value GitProviderConnection) DiscoveryRevision() string {
+	return repositoryRevision("git_discovery", string(value.Provider), value.UpstreamOrigin, value.ConnectionID)
 }

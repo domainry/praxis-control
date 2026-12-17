@@ -135,3 +135,27 @@ func workspaceResolutionRequestFor(body string) *http.Request {
 	request.Header.Set("Accept", "application/json")
 	return request
 }
+
+func TestRepositoryResolutionReturnsOnlyBindingGrant(t *testing.T) {
+	for _, app := range []string{"praxis-git-broker", "praxis-secret"} {
+		principal := serviceidentity.Principal{
+			Subject: "service:" + app, ApplicationKey: app, Audience: workspaceResolutionAudience, TenantID: "tenant-a",
+			Assurance: serviceidentity.WorkloadKeyAssurance, AuthorizationRevision: "revision-a", Grants: []serviceidentity.Grant{repositoryResolutionGrant}, ExpiresAt: time.Now().Add(time.Minute),
+		}
+		handler, err := NewRepositoryResolutionHandler(workspaceResolutionVerifierStub{principal: principal}, RepositoryResolverFunc(func(_ context.Context, input domain.RepositoryResolutionRequest) (domain.RepositoryResolution, error) {
+			return domain.RepositoryResolution{Request: input, Binding: domain.RepositoryBinding{RepositoryBindingID: input.RepositoryBindingID, CredentialGrantID: "grant-" + input.RepositoryBindingID}, Connection: domain.GitProviderConnection{CredentialGrantID: "connection-grant"}}, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"one", "two"} {
+			req := workspaceResolutionRequestFor(`{"user_id":"user-a","runtime_id":"runtime-a","workspace_id":"workspace-a","repository_binding_id":"` + id + `","binding_revision":"sha256:` + strings.Repeat("a", 64) + `","operation":"fetch"}`)
+			req.URL.Path = RepositoryResolutionPath
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			if res.Code != 200 || !strings.Contains(res.Body.String(), `"credential_grant_id":"grant-`+id+`"`) || strings.Contains(res.Body.String(), "connection-grant") {
+				t.Fatal(app, res.Code, res.Body.String())
+			}
+		}
+	}
+}

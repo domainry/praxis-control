@@ -21,7 +21,7 @@ func (stub *idleRepositoryStub) ListIdleRuntimeCandidates(_ context.Context, _ d
 	return stub.items, nil
 }
 
-func (stub *idleRepositoryStub) RequestRemoteRuntimeIdleStop(context.Context, domain.RuntimeSpec, time.Time) error {
+func (stub *idleRepositoryStub) RequestRemoteRuntimeIdleStop(context.Context, RuntimeReconciliation, time.Time) error {
 	stub.remoteStops++
 	return nil
 }
@@ -113,5 +113,49 @@ func TestIdleReconcilerResumesWhenActivityChangesDuringQuiesce(t *testing.T) {
 	}
 	if runtimes.resumeCalls != 1 || driver.stopCalls != 0 || len(repository.observations) != 0 {
 		t.Fatalf("resume=%d stop=%d observations=%d", runtimes.resumeCalls, driver.stopCalls, len(repository.observations))
+	}
+}
+
+func TestIdleReconcilerRetiresPendingRemoteStartWithoutUserCredentials(t *testing.T) {
+	spec := handlerSpec()
+	spec.Driver, spec.NodeID = domain.DriverRemoteDocker, "node-a"
+	for _, state := range []domain.RuntimeState{domain.StateProvisioning, domain.StateReady} {
+		repo := &idleRepositoryStub{items: []RuntimeReconciliation{{Owner: domain.Owner{TenantID: spec.TenantID, UserID: "user-a", ExecutionProfile: "standard"}, Spec: spec, State: state, Retiring: true}}}
+		activity := &idleActivityStub{}
+		if err := ReconcileIdleRuntimes(t.Context(), repo, activity, nil, spec.Driver, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if repo.remoteStops != 1 || activity.quiesceCalls != 0 {
+			t.Fatalf("%s: want one Node sleep command", state)
+		}
+	}
+}
+
+type retirementAssignments struct {
+	spec     domain.RuntimeSpec
+	departed bool
+}
+
+func (a retirementAssignments) ResolveRuntimeAssignment(context.Context, domain.RuntimeID, domain.OwnerKey, domain.NodeID, uint64) (domain.Owner, domain.RuntimeSpec, error) {
+	return domain.Owner{TenantID: a.spec.TenantID, UserID: "employee", ExecutionProfile: "standard"}, a.spec, nil
+}
+func (a retirementAssignments) ProjectOwnerDeparted(context.Context, domain.Owner) bool {
+	return a.departed
+}
+func TestProjectHostInactiveObservationRequiresMatchingDeparture(t *testing.T) {
+	spec := handlerSpec()
+	spec.Driver, spec.NodeID = domain.DriverRemoteDocker, "node-a"
+	input := RuntimePrincipalObservation{RuntimeID: spec.RuntimeID, OwnerKey: spec.OwnerKey, NodeID: spec.NodeID, FencingRevision: spec.FencingRevision}
+	a := retirementAssignments{spec: spec}
+	if confirmedDeparture(t.Context(), a, input, spec.Image.Digest) {
+		t.Fatal("active user treated as departed")
+	}
+	a.departed = true
+	if !confirmedDeparture(t.Context(), a, input, spec.Image.Digest) {
+		t.Fatal("confirmed retirement blocked heartbeat")
+	}
+	input.FencingRevision++
+	if confirmedDeparture(t.Context(), a, input, spec.Image.Digest) {
+		t.Fatal("unrelated assignment treated as departed")
 	}
 }

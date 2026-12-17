@@ -29,7 +29,7 @@ func TestEmbeddedDistributionHasExactContractAndSecurityHeaders(t *testing.T) {
 		t.Fatalf("descriptor=%+v err=%v", value, err)
 	}
 	asset := httptest.NewRecorder()
-	handler.ServeHTTP(asset, httptest.NewRequest(http.MethodGet, assetPath, nil))
+	handler.ServeHTTP(asset, httptest.NewRequest(http.MethodGet, AssetPath, nil))
 	if asset.Code != http.StatusOK || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") ||
 		asset.Header().Get("ETag") == "" || !strings.Contains(asset.Body.String(), "mountPraxisControlResourcesModule") ||
 		!strings.Contains(asset.Body.String(), "mountPraxisControlRepositoriesModule") ||
@@ -42,7 +42,7 @@ func TestEmbeddedDistributionHasExactContractAndSecurityHeaders(t *testing.T) {
 	if value.ContentDigestSHA256 != hex.EncodeToString(digest[:]) || value.Integrity != "sha256-"+base64.StdEncoding.EncodeToString(digest[:]) {
 		t.Fatal("descriptor digest does not bind the served asset")
 	}
-	notModifiedRequest := httptest.NewRequest(http.MethodGet, assetPath, nil)
+	notModifiedRequest := httptest.NewRequest(http.MethodGet, AssetPath, nil)
 	notModifiedRequest.Header.Set("If-None-Match", asset.Header().Get("ETag"))
 	notModified := httptest.NewRecorder()
 	handler.ServeHTTP(notModified, notModifiedRequest)

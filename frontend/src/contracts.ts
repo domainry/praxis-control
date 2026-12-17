@@ -16,19 +16,36 @@ export type SupportedLocale = "en-US" | "zh-CN" | "ja-JP";
 export interface BrokerRequest {
   audience: typeof controlAudience;
   path: string;
+  /** The calling dialog presents request failures. Authentication stays global. */
+  errorPresentation?: "inline";
   init?: RequestInit;
 }
 
 export interface PraxisControlHost {
+  templatesAvailable?: boolean;
+  selectResourceTab?(templates: boolean): void;
+  view?: "environments" | "blueprints";
+  openWorkflow?(kind: string, target?: string): void;
+  userId?: string;
   choices?: Partial<Record<"members" | "models" | "gitSecrets" | "gitGrants", import("./choice").ChoiceSource>>;
   locale: string;
   hasCapability(capability: string): boolean;
   request(input: BrokerRequest): Promise<Response>;
+  issueRouteGrant?(input: {
+    secretId: string; connectionKey: string; connectionRevision: string; routeKey: string; routeRevision: string; requestId?: string;
+  }): Promise<string>;
+  githubClientId?():Promise<string>;
+  authorizeReview?(clientId:string):Promise<{code:string;verifier:string}>;
+  authorizeGitHub?(clientId:string):Promise<{code:string;verifier:string}>;
   provisionSecretGrant?(input: {
     name: string;
     kind: "provider_api_key" | "bearer_token" | "generic_credential";
-    secretValue: string;
-    purpose: "native_model_provider" | "git_repository";
+    setupId?: string;
+    savedSecretId?: string;
+    onSecretCreated?: (secretId: string) => void;
+    githubOAuth?:{code:string;verifier:string};
+  secretValue: string;
+    purpose: "native_model_provider" | "git_discovery";
     connectionKey: string;
     connectionRevision?: string;
     routeKey?: string;

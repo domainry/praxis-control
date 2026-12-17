@@ -64,6 +64,7 @@ type GuardEvaluateRequest struct {
 type GuardEvaluateResponse struct{ AdmissionToken string }
 
 type relayPort interface {
+	IssueSessionDirectory(context.Context, time.Time, string, string, []domain.WorkspaceID, domain.RuntimeID, string) (protocol.WorkspaceConnection, []protocol.WorkspaceAccess, error)
 	IssueWorkspaceConnection(context.Context, time.Time, string, string, domain.WorkspaceID, domain.RuntimeID, string) (protocol.WorkspaceConnection, error)
 }
 
@@ -73,9 +74,13 @@ type sessionLocatorPort interface {
 
 type Clock interface{ Now() time.Time }
 
-type Config struct{ Clock Clock }
+type Config struct {
+	Clock         Clock
+	PublishGitHub Publisher
+}
 
 type handler struct {
+	publish        Publisher
 	mux            *http.ServeMux
 	authentication *identityhttp.Middleware
 	resolver       runtimeResolver
@@ -98,10 +103,12 @@ func NewHandler(config Config, authenticator identitysdk.PrincipalAuthenticator,
 	if clock == nil {
 		clock = systemClock{}
 	}
-	value := &handler{mux: http.NewServeMux(), authentication: authentication, resolver: resolver, runtimes: runtimes, guard: guard, relay: relay, sessions: sessions, clock: clock}
+	value := &handler{publish: config.PublishGitHub, mux: http.NewServeMux(), authentication: authentication, resolver: resolver, runtimes: runtimes, guard: guard, relay: relay, sessions: sessions, clock: clock}
+	value.register("POST "+BasePath+"/workspaces/session-directory", http.HandlerFunc(value.sessionDirectory))
 	value.register("POST "+BasePath+"/workspaces/{workspace_id}/connection", http.HandlerFunc(value.workspaceConnection))
 	value.register("POST "+BasePath+"/workspaces/{workspace_id}/sessions/{session_id}/runs", http.HandlerFunc(value.prompt))
 	value.register("POST "+BasePath+"/workspaces/{workspace_id}/sessions/{session_id}/runs/{run_id}/steer", http.HandlerFunc(value.steer))
+	value.register("POST "+BasePath+"/workspaces/{workspace_id}/sessions/{session_id}/runs/{run_id}/github-publication", http.HandlerFunc(value.publication))
 	value.mux.HandleFunc("/", func(response http.ResponseWriter, _ *http.Request) {
 		writeError(response, http.StatusNotFound, "not_found", false)
 	})

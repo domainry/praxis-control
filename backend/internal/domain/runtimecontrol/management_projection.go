@@ -351,6 +351,7 @@ type GitConnectionManagementPage struct {
 }
 
 type RepositoryBindingManagementQuery struct {
+	ViewerID     string
 	TenantID     string
 	Page         ManagementPage
 	Sort         ManagementSort

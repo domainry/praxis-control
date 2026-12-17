@@ -69,16 +69,16 @@ func (value NodeHeartbeatCommit) Validate() error {
 	if len(value.LaunchReceipts) > 4096 || len(value.RuntimeObservations) > 4096 {
 		return ErrInvalid
 	}
-	runtimes := make(map[RuntimeID]struct{}, len(value.LaunchReceipts))
+	runtimes := make(map[RuntimeID]RuntimeLaunchReceipt, len(value.LaunchReceipts))
 	workloads := make(map[string]struct{}, len(value.LaunchReceipts))
 	volumes := make(map[string]struct{}, len(value.LaunchReceipts))
 	networks := make(map[string]struct{}, len(value.LaunchReceipts))
 	for _, receipt := range value.LaunchReceipts {
-		if !value.AcceptsLaunchReceipt(receipt) ||
-			containsRuntimeReceipt(runtimes, receipt.RuntimeID) ||
+		if _, duplicate := runtimes[receipt.RuntimeID]; duplicate || !value.AcceptsLaunchReceipt(receipt) ||
 			containsReceiptResource(workloads, receipt.WorkloadID) {
 			return ErrInvalid
 		}
+		runtimes[receipt.RuntimeID] = receipt
 		if containsReceiptResource(volumes, receipt.VolumeID) || containsReceiptResource(networks, receipt.NetworkID) {
 			return ErrInvalid
 		}
@@ -91,7 +91,12 @@ func (value NodeHeartbeatCommit) Validate() error {
 		if containsRuntimeReceipt(observations, observation.RuntimeID) {
 			return ErrInvalid
 		}
-		_, hasReceipt := runtimes[observation.RuntimeID]
+		receipt, hasReceipt := runtimes[observation.RuntimeID]
+		if hasReceipt && (receipt.TenantID != observation.TenantID || receipt.OwnerKey != observation.OwnerKey ||
+			receipt.FencingRevision != observation.FencingRevision || receipt.ImageDigest != observation.ImageDigest ||
+			receipt.NetworkPolicyRevision != observation.NetworkPolicyRevision || receipt.SecurityProfileRevision != observation.SecurityProfileRevision) {
+			return ErrInvalid
+		}
 		if (observation.State == StateReady) != hasReceipt {
 			return ErrInvalid
 		}

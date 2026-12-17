@@ -34,6 +34,7 @@ type ModelGatewayPolicy struct {
 }
 
 type fileConfiguration struct {
+	CloudEnvironments       []domain.CloudEnvironment `json:"cloudEnvironments,omitempty"`
 	Driver                  domain.DriverKind         `json:"driver"`
 	RuntimeImage            protocol.OCIImage         `json:"runtimeImage"`
 	RuntimeProfiles         []protocol.RuntimeProfile `json:"runtimeProfiles"`
@@ -45,6 +46,7 @@ type fileConfiguration struct {
 }
 
 type Config struct {
+	CloudCatalog            domain.CloudCatalog
 	Driver                  domain.DriverKind
 	RuntimeImage            protocol.OCIImage
 	RuntimeProfiles         []protocol.RuntimeProfile
@@ -82,7 +84,7 @@ func FromEnvironment(development bool) (Config, error) {
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return Config{}, errors.New("Control Runtime configuration is invalid")
 	}
-	config := Config{
+	config := Config{CloudCatalog: domain.CloudCatalog{Environments: input.CloudEnvironments},
 		Driver: input.Driver, RuntimeImage: input.RuntimeImage, RuntimeProfiles: input.RuntimeProfiles, CodingAgents: input.CodingAgents,
 		ModelGateway:            input.ModelGateway,
 		SecurityProfileRevision: input.SecurityProfileRevision, NetworkPolicyRevision: input.NetworkPolicyRevision,
@@ -101,6 +103,17 @@ func (config *Config) initialize() error {
 		len(config.RuntimeProfiles) == 0 || len(config.RuntimeProfiles) > 32 || len(config.CodingAgents) == 0 || len(config.CodingAgents) > 16 {
 		return errors.New("Control Runtime configuration is invalid")
 	}
+	config.CloudCatalog.Profiles = nil
+	if len(config.CloudCatalog.Environments) == 0 {
+		config.CloudCatalog.Environments = []domain.CloudEnvironment{{ID: "default", Name: "标准环境", Image: domain.Image{Reference: config.RuntimeImage.Reference, Digest: config.RuntimeImage.Digest}}}
+	}
+	seen := map[string]bool{}
+	for _, env := range config.CloudCatalog.Environments {
+		if !validIdentifier(env.ID) || seen[env.ID] || strings.TrimSpace(env.Name) == "" || env.Image.Validate() != nil {
+			return errors.New("invalid cloud environment")
+		}
+		seen[env.ID] = true
+	}
 	config.profiles = make(map[string]protocol.RuntimeProfile, len(config.RuntimeProfiles))
 	for _, profile := range config.RuntimeProfiles {
 		if !validIdentifier(profile.ExecutionProfile) || profile.Resources.CPUMillis == 0 || profile.Resources.CPUMillis%1000 != 0 ||
@@ -114,6 +127,9 @@ func (config *Config) initialize() error {
 			return errors.New("Control Runtime profile is duplicated")
 		}
 		config.profiles[profile.ExecutionProfile] = profile
+		if profile.Resources.MemoryBytes%(1<<30) == 0 {
+			config.CloudCatalog.Profiles = append(config.CloudCatalog.Profiles, domain.ProjectMachine{ExecutionProfile: profile.ExecutionProfile, PIDLimit: profile.Resources.PIDsLimit, CPU: int(profile.Resources.CPUMillis / 1000), MemoryBytes: int64(profile.Resources.MemoryBytes), VolumeBytes: int64(profile.Resources.VolumeBytes)})
+		}
 	}
 	config.agents = make(map[string]map[protocol.CodingAgentMode]struct{}, len(config.CodingAgents))
 	for _, agent := range config.CodingAgents {
@@ -134,6 +150,13 @@ func (config *Config) initialize() error {
 			return errors.New("Control Coding Agent mode is duplicated")
 		}
 		config.agents[agent.Provider] = modes
+		if config.CloudCatalog.Provider == "" {
+			config.CloudCatalog.Provider = agent.Provider
+			config.CloudCatalog.Mode = domain.CodingAgentMode(agent.Modes[0])
+			if _, ok := modes[protocol.CodingAgentMode(domain.CodingAgentApprove)]; ok {
+				config.CloudCatalog.Mode = domain.CodingAgentApprove
+			}
+		}
 	}
 	if config.ModelGateway != nil {
 		origin := strings.TrimSpace(config.ModelGateway.Origin)

@@ -9,6 +9,12 @@ const (
 	RuntimeMessageAdmissionLabel = "io.praxis.runtime-message-admission"
 	SignedArtifactAdmissionV1    = "signed-artifact-v1"
 	RuntimeVolumeHardQuotaLabel  = "io.praxis.runtime-volume-hard-quota"
+	RuntimeIsolationTierLabel    = "io.praxis.isolation-tier"
+	IsolationTierIsolatedKernel  = "isolated_kernel"
+	IsolationTierSharedKernel    = "shared_kernel"
+	RuntimeSchedulingPausedLabel = "io.praxis.scheduling-paused"
+	RuntimeEngineLabel           = "io.praxis.runtime-engine"
+	RuntimeSharedImageStoreLabel = "io.praxis.shared-image-store"
 )
 
 type ProtocolVersion struct {
@@ -84,9 +90,27 @@ func (value NodeCapabilities) HasValidAdmissionLabels() bool {
 	return len(value.Labels) <= 32 && value.Labels[RuntimeMessageAdmissionLabel] == SignedArtifactAdmissionV1
 }
 
+const MonitorOnlyLabel = "io.praxis.monitor-only"
+
+func (value NodeCapabilities) MonitorOnly() bool { return value.Labels[MonitorOnlyLabel] == "true" }
 func ValidNodeCapabilities(value NodeCapabilities) bool {
+	return !value.MonitorOnly() && value.HasValidAdmissionLabels() && value.validResourcesAndLabels()
+}
+
+// Only explicitly paused, authenticated pool nodes may report storage without
+// accepting work. This exception is never part of workload admission.
+func validReportingNode(id NodeID, value NodeCapabilities) bool {
+	if !value.MonitorOnly() {
+		return ValidNodeCapabilities(value)
+	}
+	return strings.HasPrefix(string(id), "pool-") && value.validResourcesAndLabels() && len(value.Labels) <= 32 &&
+		value.Labels[RuntimeSchedulingPausedLabel] == "true" && value.Labels[RuntimeMessageAdmissionLabel] == "" &&
+		value.Labels[RuntimeEngineLabel] == "podman-crun" && value.Labels[RuntimeIsolationTierLabel] == IsolationTierSharedKernel &&
+		!value.SupportsEncryptedRelay && !value.SupportsDirectConnection && !value.SupportsSnapshots && !value.SupportsMigrationTarget && !value.SupportsMigrationSource
+}
+func (value NodeCapabilities) validResourcesAndLabels() bool {
 	if !value.HasSupportedOperatingSystem() || !value.HasSupportedArchitecture() || !value.HasSupportedDockerDriver() ||
-		!value.HasValidRuntimeCapacity() || !value.Resources.HasValidCapacity() || !value.HasValidAdmissionLabels() {
+		!value.HasValidRuntimeCapacity() || !value.Resources.HasValidCapacity() {
 		return false
 	}
 	for key, label := range value.Labels {
@@ -393,7 +417,7 @@ type NodeHeartbeatRequest struct {
 }
 
 func (request NodeHeartbeatRequest) HasValidCapabilitiesPayload() bool {
-	return request.Status.IsValid() && ValidNodeCapabilities(request.Capabilities) && request.HasBoundedCapabilitiesJSON()
+	return request.Status.IsValid() && validReportingNode(request.NodeID, request.Capabilities) && request.HasBoundedCapabilitiesJSON()
 }
 
 func (request NodeHeartbeatRequest) HasBoundedCapabilitiesJSON() bool {
@@ -500,7 +524,7 @@ func (value NodeRegistrationRequest) HasValidPublicKey() bool {
 }
 
 func (value NodeRegistrationRequest) HasValidPlacementAndCapabilities() bool {
-	return value.Placement.Validate() == nil && ValidNodeCapabilities(value.Capabilities)
+	return value.Placement.Validate() == nil && validReportingNode(value.NodeID, value.Capabilities)
 }
 
 func (value NodeRegistrationRequest) HasValidAuthentication() bool {

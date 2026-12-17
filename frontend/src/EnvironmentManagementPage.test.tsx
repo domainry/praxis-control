@@ -15,7 +15,7 @@ test("Environment page creates a user-owned environment through a dialog without
   assert.equal(within(dialog).queryByLabelText(/tenant/i), null);
   assert.equal(within(dialog).queryByLabelText(/owner/i), null);
   assert.equal(within(dialog).queryByLabelText(/secret/i), null);
-  fireEvent.change(within(dialog).getByLabelText("Environment ID"), { target: { value: "environment-b" } });
+  assert.equal(within(dialog).getByLabelText("Environment ID").closest("details")?.open, false);
   fireEvent.change(within(dialog).getByLabelText("Display name"), { target: { value: "Secondary environment" } });
   const blueprintTrigger = within(dialog).getByLabelText("Blueprint");
   fireEvent.keyDown(blueprintTrigger, { key: "ArrowDown" });
@@ -32,6 +32,7 @@ test("Environment page creates a user-owned environment through a dialog without
   assert.equal(headers.has("Cookie"), false);
   assert.equal(headers.has("X-Tenant-ID"), false);
   const body = JSON.parse(String(mutation?.init?.body)) as Record<string, unknown>;
+  assert.match(String(body.environment_id), /^env-[a-f0-9-]{36}$/);
   assert.deepEqual(Object.keys(body).sort(), ["blueprint_id", "blueprint_version", "display_name", "environment_id"]);
   assert.ok(await screen.findByRole("status"));
 });
@@ -41,7 +42,8 @@ test("Environment page exposes details in a drawer and hides all mutation entry 
 
   assert.ok((await screen.findAllByText("Primary environment")).length >= 1);
   assert.equal(screen.queryByRole("button", { name: "Create environment" }), null);
-  fireEvent.click(screen.getAllByText("environment-a")[0]!.closest("tr")!);
+  assert.equal(screen.queryByText("environment-a"), null);
+  fireEvent.click(screen.getAllByText("Primary environment")[0]!.closest("tr")!);
   assert.ok(await screen.findByText("Environment details"));
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(screen.getByRole("tab", { name: "Blueprint catalog" }));
@@ -87,3 +89,48 @@ const environmentWire = {
 
 function digest(character: string): string { return `sha256:${character.repeat(64)}`; }
 function jsonResponse(value: unknown, status = 200): Response { return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } }); }
+
+test("Environment creation starts the workspace and resumes after a lost response without duplicate creation",async()=>{
+ const requests:BrokerRequest[]=[];
+ const host=environmentHost(requests,true);
+ host.userId="user-a";
+ const original=host.request;
+ const commands:string[]=[];
+ let id="";
+ host.request=async input=>{
+ if(!input.path.endsWith("/workspaces/command"))return original(input);
+ const {command,params}=JSON.parse(String(input.init?.body));
+ commands.push(command);
+ const key=new Headers(input.init?.headers).get("Idempotency-Key");
+ const ws={workspaceId:id,status:"ready",spec:{environmentId:"environment-b"},activeRuntimeId:"runtime-a"};
+ if(command==="list"){
+ assert.equal(key,null);
+ return jsonResponse({result:"workspace_list",data:{items:id?[ws]:[],nextCursor:null}});
+ }
+ if(command==="create"){
+ assert.equal(key,params.commandId);
+ assert.deepEqual(params.spec,{displayName:"Secondary environment",environmentId:"environment-b"});
+ id=params.workspaceId;
+ throw new Error("response lost");
+ }
+ assert.equal(command,"get");
+ assert.equal(key,null);
+ assert.equal(params.workspaceId,id);
+ return jsonResponse({result:"workspace",data:ws});
+ };
+ render(<EnvironmentManagementPage host={host}/>);
+ await screen.findAllByText("Primary environment");
+ fireEvent.click(screen.getByRole("button",{name:"Create environment"}));
+ const dialog=within(await screen.findByRole("dialog"));
+ fireEvent.change(dialog.getByLabelText("Environment ID"),{target:{value:"environment-b"}});
+ fireEvent.change(dialog.getByLabelText("Display name"),{target:{value:"Secondary environment"}});
+ fireEvent.keyDown(dialog.getByLabelText("Blueprint"),{key:"ArrowDown"});
+ fireEvent.click(await screen.findByRole("option",{name:/Standard blueprint/}));
+ fireEvent.click(dialog.getByRole("button",{name:"创建并启动"}));
+ await screen.findByText(/创建并启动开发环境失败/);
+ fireEvent.click(screen.getByRole("button",{name:"继续"}));
+ const link=await screen.findByRole("link",{name:"打开工作台"});
+ assert.equal(link.getAttribute("href"),"/code/?workspace="+id);
+ assert.deepEqual(commands,["list","create","list","get"]);
+ assert.equal(requests.filter(r=>r.init?.method==="POST").length,1);
+});

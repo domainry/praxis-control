@@ -30,6 +30,13 @@ type Config struct {
 }
 
 func ConfigFromEnvironment() (Config, error) {
+	if os.Getenv("PRAXIS_CONTROL_DEVELOPMENT") == "true" && strings.EqualFold(os.Getenv("DATABASE_DRIVER"), "sqlite") {
+		path := os.Getenv("PRAXIS_CONTROL_SQLITE_PATH")
+		if !filepath.IsAbs(path) || os.Getenv("DATABASE_DSN") != "" || os.Getenv("APP_DB_PATH") != "" {
+			return Config{}, errors.New("development SQLite requires one absolute PRAXIS_CONTROL_SQLITE_PATH")
+		}
+		return Config{Driver: "sqlite", SQLitePath: path}, nil
+	}
 	if strings.ToLower(environment("DATABASE_DRIVER", "postgres")) != "postgres" {
 		return Config{}, errors.New("DATABASE_DRIVER must be postgres")
 	}

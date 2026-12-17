@@ -11,6 +11,7 @@ import (
 	ormdialect "github.com/domainry/domainry-orm/dialect"
 	ormdriver "github.com/domainry/domainry-orm/driver"
 	"github.com/domainry/domainry-orm/schema"
+	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 )
 
 const (
@@ -57,16 +58,23 @@ type MigrationRegistrar interface {
 }
 
 type SQLRepository struct {
-	database *sql.DB
-	profile  ormdriver.Profile
-	renderer ormdialect.Renderer
+	Department           func(context.Context, string, string) (string, error)
+	requireCloudApproval bool
+	ProjectProfile       domain.RuntimeResourceRequest
+	CloudCatalog         domain.CloudCatalog
+	ProjectNodes         map[string]map[string]string
+	AuthorizeGit         func(context.Context, string, string, string, string, string) error
+	database             *sql.DB
+	profile              ormdriver.Profile
+	renderer             ormdialect.Renderer
 }
 
-func NewSQLRepository(database *sql.DB, profile ormdriver.Profile, renderer ormdialect.Renderer) (*SQLRepository, error) {
+func NewSQLRepository(
+	database *sql.DB, profile ormdriver.Profile, renderer ormdialect.Renderer) (*SQLRepository, error) {
 	if database == nil || profile == nil || renderer.Name() != profile.Name() {
 		return nil, errors.New("Runtime Control SQL binding configuration is invalid")
 	}
-	return &SQLRepository{database: database, profile: profile, renderer: renderer}, nil
+	return &SQLRepository{requireCloudApproval: true, database: database, profile: profile, renderer: renderer}, nil
 }
 
 func (repository *SQLRepository) Prepare(ctx context.Context, migrations MigrationRegistrar) error {
@@ -108,9 +116,60 @@ func (repository *SQLRepository) Prepare(ctx context.Context, migrations Migrati
 		return err
 	}
 	consumerDigest := sha256.Sum256([]byte(strings.Join(consumerStatements, "\x00")))
-	return migrations.ApplyOwnedMigration(ctx, migrationOwner, consumersMigrationVersion, "usage_and_delivery_consumers", hex.EncodeToString(consumerDigest[:]), func(ctx context.Context) error {
+	if err := migrations.ApplyOwnedMigration(ctx, migrationOwner, consumersMigrationVersion, "usage_and_delivery_consumers", hex.EncodeToString(consumerDigest[:]), func(ctx context.Context) error {
 		for _, statement := range consumerStatements {
 			if _, err := repository.database.ExecContext(ctx, statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := repository.prepareGitHub(ctx, migrations); err != nil {
+		return err
+	}
+	if err := repository.prepareGitHubChallenges(ctx, migrations); err != nil {
+		return err
+	}
+	if err := repository.prepareGitHubLinks(ctx, migrations); err != nil {
+		return err
+	}
+	if err := repository.prepareProjects(ctx, migrations); err != nil {
+		return err
+	}
+	return repository.prepareLimitAndPressure(ctx, migrations)
+}
+
+func (repository *SQLRepository) prepareLimitAndPressure(ctx context.Context, migrations MigrationRegistrar) error {
+	tables := []*schema.TableBuilder{
+		schema.NewTable(repository.renderer, limitTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("runtime_id", schema.TextKey(191)).NotNull(),
+			schema.Column("node_id", schema.TextKey(191)).NotNull(), schema.Column("owner_key", schema.TextKey(191)).NotNull(),
+			schema.Column("fencing_revision", schema.BigInt()).NotNull(), schema.Column("event_seq", schema.BigInt()).NotNull(),
+			schema.Column("event_id", schema.TextKey(48)).NotNull(), schema.Column("alert_at_ms", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "runtime_id"),
+		schema.NewTable(repository.renderer, pressureTable).IfNotExists().Columns(
+			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("user_id", schema.TextKey(191)).NotNull(),
+			schema.Column("owner_key", schema.TextKey(191)).NotNull(), schema.Column("node_id", schema.TextKey(191)).NotNull(),
+			schema.Column("runtime_id", schema.TextKey(191)).NotNull(), schema.Column("fencing_revision", schema.BigInt()).NotNull(),
+			schema.Column("event_id", schema.TextKey(48)).NotNull(), schema.Column("event_seq", schema.BigInt()).NotNull(),
+			schema.Column("pressure_level", schema.BigInt()).NotNull(), schema.Column("bytes_free", schema.BigInt()).NotNull(),
+			schema.Column("inodes_free", schema.BigInt()).NotNull(), schema.Column("changed_at", schema.BigInt()).NotNull(),
+		).PrimaryKey("tenant_id", "user_id").Unique("tenant_id", "owner_key"),
+	}
+	statements := make([]string, 0, len(tables))
+	for _, table := range tables {
+		stmt, _, err := table.Build()
+		if err != nil {
+			return err
+		}
+		statements = append(statements, stmt)
+	}
+	digest := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
+	return migrations.ApplyOwnedMigration(ctx, migrationOwner, 9, "limit_and_pressure", hex.EncodeToString(digest[:]), func(ctx context.Context) error {
+		for _, stmt := range statements {
+			if _, err := repository.database.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
 		}
@@ -166,6 +225,7 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 			schema.Column("first_observed_at_ms", schema.BigInt()).NotNull(), schema.Column("last_observed_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("tenant_id", "session_id"),
 		schema.NewTable(repository.renderer, gitConnectionTable).IfNotExists().Columns(
+			schema.Column("deleted", schema.Boolean()).NotNull(),
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("connection_id", schema.TextKey(191)).NotNull(),
 			schema.Column("provider", schema.TextKey(32)).NotNull(), schema.Column("upstream_origin", schema.TextKey(1024)).NotNull(),
 			schema.Column("credential_secret_id", schema.TextKey(191)).NotNull(), schema.Column("credential_grant_id", schema.TextKey(191)).NotNull(),
@@ -173,6 +233,7 @@ func (repository *SQLRepository) baselineStatements() ([]string, error) {
 			schema.Column("created_at_ms", schema.BigInt()).NotNull(), schema.Column("updated_at_ms", schema.BigInt()).NotNull(),
 		).PrimaryKey("tenant_id", "connection_id").Unique("tenant_id", "connection_id", "revision"),
 		schema.NewTable(repository.renderer, repositoryBindingTable).IfNotExists().Columns(
+			schema.Column("credential_grant_id", schema.TextKey(191)).NotNull(),
 			schema.Column("tenant_id", schema.TextKey(191)).NotNull(), schema.Column("repository_binding_id", schema.TextKey(191)).NotNull(),
 			schema.Column("connection_id", schema.TextKey(191)).NotNull(), schema.Column("repository_path", schema.TextKey(512)).NotNull(),
 			schema.Column("default_branch", schema.TextKey(255)).NotNull(), schema.Column("access", schema.TextKey(32)).NotNull(),

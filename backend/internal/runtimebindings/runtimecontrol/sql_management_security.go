@@ -3,6 +3,7 @@ package runtimecontrol
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"time"
 
 	ormdriver "github.com/domainry/domainry-orm/driver"
@@ -12,7 +13,7 @@ import (
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 )
 
-const maximumManagementRateLimitCASAttempts = 8
+const maximumManagementRateLimitCASAttempts = 12
 
 var errManagementRateLimitCASConflict = errors.New("management rate limit compare-and-swap conflict")
 
@@ -60,6 +61,15 @@ func (repository *SQLRepository) AllowManagementRequest(ctx context.Context, req
 		if !errors.Is(err, errManagementRateLimitCASConflict) && kind != ormdriver.ErrorSerialization && kind != ormdriver.ErrorDeadlock {
 			return handlers.ManagementRateLimitDecision{}, err
 		}
+		// Spread retries across transactions competing for the same bucket.
+		if attempt+1 < maximumManagementRateLimitCASAttempts {
+			delay := rand.N(time.Millisecond << min(attempt, 5))
+			select {
+			case <-ctx.Done():
+				return handlers.ManagementRateLimitDecision{}, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
 	}
 	return handlers.ManagementRateLimitDecision{}, errors.New("management rate limit concurrency exceeded")
 }
@@ -80,7 +90,11 @@ func (repository *SQLRepository) allowManagementRequestOnce(ctx context.Context,
 		return handlers.ManagementRateLimitDecision{}, err
 	}
 	storedWindow, count, revision, err := repository.loadManagementRateLimitBucket(ctx, transaction, request)
-	if err != nil || revision < 1 || count < 0 || storedWindow.After(windowStartedAt) {
+	// Preserve the database error so the outer loop can retry serialization conflicts.
+	if err != nil {
+		return handlers.ManagementRateLimitDecision{}, err
+	}
+	if revision < 1 || count < 0 || storedWindow.After(windowStartedAt) {
 		return handlers.ManagementRateLimitDecision{}, errors.New("management rate limit state is invalid")
 	}
 	if storedWindow.Before(windowStartedAt) {

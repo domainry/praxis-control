@@ -118,10 +118,11 @@ type WorkspaceApplicationResult struct {
 }
 
 type RuntimeResourceRequest struct {
-	CPUMillis   uint32
-	MemoryBytes uint64
-	VolumeBytes uint64
-	PIDsLimit   uint32
+	CPUMillis             uint32
+	MemoryBytes           uint64
+	VolumeBytes           uint64
+	PIDsLimit             uint32
+	RequireIsolatedKernel bool
 }
 
 type RuntimeWorkspaceCommandKind string

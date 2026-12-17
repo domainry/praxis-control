@@ -27,7 +27,7 @@ func (repository *SQLRepository) ListIdleRuntimeCandidates(
 	statement, arguments, err := query.NewSelectBuilder(repository.renderer, runtimeTable).Alias("r").Projections(projections...).
 		Join(ownerRuntimeJoin("r", "o")).Where(query.And(
 		query.EqualValue(query.QualifiedColumn("r", "driver"), string(driver)),
-		query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateReady)),
+		query.Or(query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateReady)), query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateProvisioning))),
 	)).OrderBy(
 		query.AscendingExpression(query.QualifiedColumn("r", "updated_at_ms")),
 		query.AscendingExpression(query.QualifiedColumn("r", "runtime_id")),
@@ -43,19 +43,43 @@ func (repository *SQLRepository) ListIdleRuntimeCandidates(
 	items := make([]handlers.RuntimeReconciliation, 0, limit)
 	for rows.Next() {
 		item, err := scanRuntimeReconciliation(rows)
-		if err != nil || item.State != domain.StateReady || item.Spec.Driver != driver {
+		if err != nil || item.Spec.Driver != driver {
 			return nil, domain.ErrObservationDrift
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	plans := map[string]domain.ProjectPlan{}
+	selected := items[:0]
+	for _, item := range items {
+		tenant := item.Owner.TenantID
+		plan, ok := plans[tenant]
+		if !ok {
+			plan, err = repository.projectState(ctx, tenant)
+			if err != nil {
+				return nil, err
+			}
+			plans[tenant] = plan
+		}
+		item.Retiring = plan.Departed(item.Owner.UserID)
+		if item.State == domain.StateReady || (item.Retiring && driver == domain.DriverRemoteDocker) {
+			selected = append(selected, item)
+		}
+	}
+	return selected, nil
 }
 
 func (repository *SQLRepository) RequestRemoteRuntimeIdleStop(
 	ctx context.Context,
-	spec domain.RuntimeSpec,
+	item domain.RuntimeReconciliation,
 	now time.Time,
 ) (returnedErr error) {
+	spec := item.Spec
+	if item.Validate() != nil || (item.State != domain.StateReady && !(item.Retiring && item.State == domain.StateProvisioning)) {
+		return domain.ErrInvalid
+	}
 	if repository == nil || ctx == nil || spec.Validate() != nil || spec.Driver != domain.DriverRemoteDocker || now.IsZero() {
 		return domain.ErrInvalid
 	}
@@ -74,7 +98,7 @@ func (repository *SQLRepository) RequestRemoteRuntimeIdleStop(
 			query.Equal("tenant_id", spec.TenantID), query.Equal("runtime_id", string(spec.RuntimeID)),
 			query.Equal("owner_key", string(spec.OwnerKey)), query.Equal("driver", string(spec.Driver)),
 			query.Equal("node_id", string(spec.NodeID)), query.Equal("fencing_revision", int64(spec.FencingRevision)),
-			query.Equal("state", string(domain.StateReady)),
+			query.Equal("state", string(item.State)),
 		)).Build()
 	if err != nil {
 		return err
@@ -86,6 +110,19 @@ func (repository *SQLRepository) RequestRemoteRuntimeIdleStop(
 	changed, err := result.RowsAffected()
 	if err != nil || changed != 1 {
 		return domain.ErrConflict
+	}
+	if item.Retiring {
+		statement, arguments, err = query.NewUpdateBuilder(repository.renderer, commandTable).
+			Set("status", string(domain.CommandFailed)).Set("error_code", "owner_disabled").Set("completed_at_ms", now.UnixMilli()).
+			Where(query.And(query.Equal("tenant_id", spec.TenantID), query.Equal("runtime_id", string(spec.RuntimeID)), query.Equal("owner_key", string(spec.OwnerKey)), query.Equal("fencing_revision", int64(spec.FencingRevision)),
+				query.Or(query.Equal("command_type", string(domain.CommandStart)), query.Equal("command_type", string(domain.CommandCreate))),
+				query.Or(query.Equal("status", string(domain.CommandPending)), query.Equal("status", string(domain.CommandDelivered))))).Build()
+		if err != nil {
+			return err
+		}
+		if _, err = transaction.ExecContext(ctx, statement, arguments...); err != nil {
+			return err
+		}
 	}
 	statement, arguments, err = query.NewDeleteBuilder(repository.renderer, commandTable).Where(query.And(
 		query.Equal("tenant_id", spec.TenantID), query.Equal("runtime_id", string(spec.RuntimeID)),
@@ -107,7 +144,7 @@ func (repository *SQLRepository) RequestRemoteRuntimeIdleStop(
 
 func wakeRuntime(
 	ctx context.Context,
-	executor commandExecutor,
+	executor workspaceTransaction,
 	renderer query.Renderer,
 	spec domain.RuntimeSpec,
 	now time.Time,
@@ -117,7 +154,7 @@ func wakeRuntime(
 
 func requestRuntimeStart(
 	ctx context.Context,
-	executor commandExecutor,
+	executor workspaceTransaction,
 	renderer query.Renderer,
 	spec domain.RuntimeSpec,
 	from domain.RuntimeState,
@@ -125,6 +162,9 @@ func requestRuntimeStart(
 ) error {
 	if ctx == nil || executor == nil || spec.Validate() != nil || now.IsZero() {
 		return domain.ErrInvalid
+	}
+	if err := ensureSpace(ctx, executor, renderer, spec.TenantID, "owner_key", string(spec.OwnerKey)); err != nil {
+		return err
 	}
 	statement, arguments, err := query.NewUpdateBuilder(renderer, runtimeTable).
 		Set("state", string(domain.StateProvisioning)).Set("endpoint", "").Set("updated_at_ms", now.UTC().UnixMilli()).

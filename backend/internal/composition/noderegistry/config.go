@@ -76,6 +76,9 @@ func (verifier *Verifier) VerifyRegistrationProof(request domain.NodeRegistratio
 	if err != nil || len(supplied) != sha256.Size {
 		return false
 	}
+	if strings.HasPrefix(string(request.NodeID), "pool-") {
+		return verifier.verifyPool(string(request.NodeID), request.PublicKey, now, request.Enrollment.Payload, supplied)
+	}
 	mac := hmac.New(sha256.New, verifier.key[:])
 	_, _ = mac.Write(request.Enrollment.Payload)
 	return hmac.Equal(supplied, mac.Sum(nil))
@@ -99,4 +102,12 @@ func verifySignature(publicKeyValue, signatureValue string, payload []byte) bool
 
 func freshProof(issuedAt, now time.Time) bool {
 	return !issuedAt.IsZero() && !now.IsZero() && issuedAt.UTC().Sub(now.UTC()).Abs() <= 2*time.Minute
+}
+
+func (*Verifier) VerifyPressureProof(report domain.VolumePressureReport, registration domain.NodeRegistration, now time.Time) bool {
+	return report.NodeID == registration.NodeID && registration.Validate() == nil && freshProof(time.UnixMilli(report.Issued), now) && verifySignature(registration.PublicKey, report.Signature, report.Payload())
+}
+
+func (*Verifier) VerifyMemberLimitProof(report domain.MemberLimitReport, registration domain.NodeRegistration, now time.Time) bool {
+	return report.NodeID == registration.NodeID && registration.Validate() == nil && freshProof(time.UnixMilli(report.Issued), now) && verifySignature(registration.PublicKey, report.Signature, report.Payload())
 }

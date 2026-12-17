@@ -34,6 +34,8 @@ type Options struct {
 	Relay                   relayconnections.Config
 	Runtime                 runtimeconfiguration.Config
 	Guard                   guardclient.Config
+	SecretEndpoint          string
+	DevelopmentSecretHost   string
 	Kubernetes              *kubernetesdriver.Config
 	LocalDocker             *localdockerdriver.Config
 	TransportTLS            *tls.Config
@@ -97,9 +99,11 @@ func LoadOptions() (Options, error) {
 		ServicePrincipal: servicePrincipalConfig, NodeRegistry: nodeRegistry,
 		CommandSigning: commandSigning, ConnectionPolicy: connectionPolicy,
 		Relay: relay, Runtime: runtimeConfig, Guard: guard, TransportTLS: transportTLS,
-		ArtifactDirectory: artifactDirectory,
-		ManagementOrigins: splitOrigins(os.Getenv("PRAXIS_CONTROL_MANAGEMENT_ALLOWED_ORIGINS")),
-		BindHost:          environment("PRAXIS_CONTROL_BIND_HOST", "0.0.0.0"),
+		SecretEndpoint:        strings.TrimSpace(os.Getenv("PRAXIS_SECRET_ENDPOINT")),
+		DevelopmentSecretHost: strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_DEVELOPMENT_SECRET_HOST")),
+		ArtifactDirectory:     artifactDirectory,
+		ManagementOrigins:     splitOrigins(os.Getenv("PRAXIS_CONTROL_MANAGEMENT_ALLOWED_ORIGINS")),
+		BindHost:              environment("PRAXIS_CONTROL_BIND_HOST", "0.0.0.0"),
 	}
 	switch runtimeConfig.RuntimeDriverCapabilities() {
 	case domain.DriverKubernetes:

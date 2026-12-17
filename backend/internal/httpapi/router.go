@@ -21,6 +21,7 @@ type RouterDependencies struct {
 	PermissionUsages                     http.Handler
 	Health                               http.Handler
 	Management                           http.Handler
+	GitHubWebhook                        http.Handler
 	Nodes                                http.Handler
 	Coding                               http.Handler
 	Frontend                             http.Handler
@@ -46,6 +47,9 @@ func NewRouter(dependencies RouterDependencies) (http.Handler, error) {
 	}
 	router.Handle("/live", dependencies.Health)
 	router.Handle("/ready", dependencies.Health)
+	if dependencies.GitHubWebhook != nil {
+		router.Handle("POST /api/github/v1/webhook", dependencies.GitHubWebhook)
+	}
 	router.Handle(runtimehttp.ManagementBasePath+"/", dependencies.Management)
 	router.Handle(runtimehttp.NodeBasePath+"/", dependencies.Nodes)
 	router.Handle(runtimehttp.CodeBasePath+"/", dependencies.Coding)

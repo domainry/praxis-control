@@ -329,3 +329,11 @@ func parseBooleanEnvironment(name string) (bool, error) {
 	}
 	return false, errors.New(name + " must be true or false")
 }
+
+func (c *Client) ActionAssurance() identitysdk.ActionAssurance {
+	binding, ok := c.binding.(identitysdk.ActionAssuranceBinding)
+	if !ok {
+		return nil
+	}
+	return binding.ActionAssurance()
+}

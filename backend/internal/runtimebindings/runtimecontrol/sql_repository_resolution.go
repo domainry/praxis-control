@@ -17,10 +17,25 @@ func (repository *SQLRepository) ResolveRepository(
 	if repository == nil || ctx == nil || input.Validate() != nil {
 		return handlers.RepositoryResolution{}, domain.ErrInvalid
 	}
+	// The initial checkout is part of bringing a workspace to ready. Only fetch
+	// may run before its first policy has been applied, including retries.
+	state := query.QualifiedColumn("w", "state")
+	allowed := query.EqualValue(state, string(domain.WorkspaceReady))
+	if input.Operation == domain.RepositoryFetch {
+		allowed = query.Or(allowed, query.And(
+			query.EqualValue(query.QualifiedColumn("w", "desired_state"), string(domain.WorkspaceDesiredReady)),
+			query.EqualValue(query.QualifiedColumn("w", "applied_policy_revision"), ""),
+			query.Or(
+				query.EqualValue(state, string(domain.WorkspacePending)),
+				query.EqualValue(state, string(domain.WorkspaceStarting)),
+				query.EqualValue(state, string(domain.WorkspaceUnavailable)),
+			),
+		))
+	}
 	statement, arguments, err := query.NewSelectBuilder(repository.renderer, workspaceTable).Alias("w").Projections(
 		qualified("w", "tenant_id"), qualified("o", "user_id"), qualified("r", "runtime_id"), qualified("w", "workspace_id"),
 		qualified("b", "repository_binding_id"), qualified("b", "connection_id"), qualified("b", "repository_path"),
-		qualified("b", "default_branch"), qualified("b", "access"), qualified("b", "revision"), qualified("b", "active"),
+		qualified("b", "credential_grant_id"), qualified("b", "default_branch"), qualified("b", "access"), qualified("b", "revision"), qualified("b", "active"),
 		qualified("c", "provider"), qualified("c", "upstream_origin"), qualified("c", "credential_secret_id"),
 		qualified("c", "credential_grant_id"), qualified("c", "revision"), qualified("c", "active"),
 	).Join(
@@ -38,7 +53,7 @@ func (repository *SQLRepository) ResolveRepository(
 		query.EqualValue(query.QualifiedColumn("o", "user_id"), input.UserID),
 		query.EqualValue(query.QualifiedColumn("r", "runtime_id"), string(input.RuntimeID)),
 		query.EqualValue(query.QualifiedColumn("w", "workspace_id"), string(input.WorkspaceID)),
-		query.EqualValue(query.QualifiedColumn("w", "state"), string(domain.WorkspaceReady)),
+		allowed,
 		query.EqualValue(query.QualifiedColumn("r", "state"), string(domain.StateReady)),
 		query.EqualValue(query.QualifiedColumn("b", "repository_binding_id"), input.RepositoryBindingID),
 		query.EqualValue(query.QualifiedColumn("b", "revision"), input.BindingRevision),
@@ -64,7 +79,7 @@ func (repository *SQLRepository) ResolveRepository(
 	var bindingID, connectionID, provider, access string
 	if err := rows.Scan(
 		&tenantID, &userID, &runtimeID, &workspaceID,
-		&bindingID, &connectionID, &resolved.Binding.RepositoryPath, &resolved.Binding.DefaultBranch,
+		&bindingID, &connectionID, &resolved.Binding.RepositoryPath, &resolved.Binding.CredentialGrantID, &resolved.Binding.DefaultBranch,
 		&access, &resolved.Binding.Revision, &resolved.Binding.Active,
 		&provider, &resolved.Connection.UpstreamOrigin, &resolved.Connection.CredentialSecretID,
 		&resolved.Connection.CredentialGrantID, &resolved.Connection.Revision, &resolved.Connection.Active,
@@ -85,7 +100,13 @@ func (repository *SQLRepository) ResolveRepository(
 	if tenantID != input.TenantID || userID != input.UserID || runtimeID != string(input.RuntimeID) || workspaceID != string(input.WorkspaceID) || resolved.Validate() != nil {
 		return handlers.RepositoryResolution{}, domain.ErrObservationDrift
 	}
-	return resolved, rows.Err()
+	if err := rows.Err(); err != nil {
+		return handlers.RepositoryResolution{}, err
+	}
+	if !repository.projectAllowed(ctx, input.TenantID, input.UserID, resolved.Binding, resolved.Connection.UpstreamOrigin, string(input.Operation)) || repository.AuthorizeGit != nil && repository.AuthorizeGit(ctx, input.TenantID, input.UserID, resolved.Connection.UpstreamOrigin, resolved.Binding.RepositoryPath, string(input.Operation)) != nil {
+		return handlers.RepositoryResolution{}, domain.ErrNotFound
+	}
+	return resolved, nil
 }
 
 var _ handlers.ResolveRepositoryCapabilities = (*SQLRepository)(nil)

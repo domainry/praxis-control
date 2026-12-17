@@ -52,7 +52,32 @@ func (repository *SQLRepository) VerifyWorkspaceOwnership(
 	if storedWorkspaceID != string(workspaceID) || rows.Next() {
 		return domain.ErrObservationDrift
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return repository.authorizeWorkspaceGit(ctx, tenantID, userID, workspaceID)
 }
 
 var _ handlers.VerifyWorkspaceOwnershipCapabilities = (*SQLRepository)(nil)
+
+func (repository *SQLRepository) authorizeWorkspaceGit(ctx context.Context, tenantID, userID string, workspaceID domain.WorkspaceID) error {
+	p, err := repository.projectState(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if p.Departed(userID) {
+		return domain.ErrNotFound
+	}
+	if repository.AuthorizeGit == nil && len(p.Packages) == 0 {
+		return nil
+	}
+	item, err := repository.GetWorkspaceForUser(ctx, tenantID, userID, workspaceID)
+	if err != nil {
+		return err
+	}
+	if item.Spec.RepositoryBindingID == "" {
+		return nil
+	}
+	_, err = repository.WorkspaceBindingForUser(ctx, tenantID, userID, item.Spec.RepositoryBindingID)
+	return err
+}

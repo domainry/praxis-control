@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +56,8 @@ func TestExternalDatabaseRuntimeControlContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Storage fixtures exercise allocation independently of the employee approval workflow.
+			repository.requireCloudApproval = false
 			if err := repository.Prepare(t.Context(), migrations); err != nil {
 				t.Fatal(err)
 			}
@@ -63,6 +67,12 @@ func TestExternalDatabaseRuntimeControlContract(t *testing.T) {
 			exerciseExternalDatabaseContract(t, repository, test.driver)
 			exerciseUserNodeDirectory(t, repository)
 			if test.driver == "postgres" {
+				t.Run("personal machines", func(t *testing.T) { exercisePersonalMachines(t, repository) })
+				t.Run("superseded stop", func(t *testing.T) { exerciseSupersededStop(t, repository) })
+				t.Run("concurrent management requests", func(t *testing.T) { exerciseConcurrentRateLimit(t, repository) })
+				t.Run("runtime lifecycle", func(t *testing.T) { exerciseRuntimeLifecycle(t, repository) })
+				t.Run("remote deletion", func(t *testing.T) { exerciseRemoteDeletion(t, repository) })
+				t.Run("private repository grants", func(t *testing.T) { exercisePrivateRepositoryGrants(t, repository) })
 				t.Run("concurrent user allocation", func(t *testing.T) { exerciseConcurrentUserAllocation(t, repository) })
 				t.Run("Workspace command shares its user's Runtime", func(t *testing.T) { exerciseWorkspaceRuntimeOwnership(t, repository) })
 			}
@@ -247,6 +257,9 @@ func exerciseUserNodeDirectory(t *testing.T, repository *SQLRepository) {
 			t.Fatal(err)
 		}
 	}
+	previous := repository.ProjectNodes
+	defer func() { repository.ProjectNodes = previous }()
+	repository.ProjectNodes = map[string]map[string]string{"node-test-tenant-a": {"node-test-a": "A", "node-test-b": "B"}, "node-test-tenant-b": {"node-test-c": "C"}}
 	items, err := repository.ListNodesForUser(t.Context(), "node-test-tenant-a", "node-test-user")
 	if err != nil || len(items) != 1 || items[0].NodeID != "node-test-a" {
 		t.Fatalf("expected one owner-bound Node, got %d, err=%v", len(items), err)
@@ -307,5 +320,34 @@ func exerciseExternalDatabaseContract(t *testing.T, repository *SQLRepository, d
 	}
 	if other.Total != 0 || len(other.Items) != 0 {
 		t.Fatalf("cross-tenant runtime filter returned data: %+v", other)
+	}
+}
+
+func exerciseConcurrentRateLimit(t *testing.T, repository *SQLRepository) {
+	t.Helper()
+	request := handlers.ManagementRateLimitRequest{
+		TenantID: "tenant-a", UserID: "user-a", PolicyID: "control.workspace.list", Limit: 10, Window: time.Minute, Now: time.Now().UTC(),
+	}
+	var allowed atomic.Int64
+	var failures atomic.Int64
+	var wait sync.WaitGroup
+	for range 32 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			decision, err := repository.AllowManagementRequest(t.Context(), request)
+			if err != nil {
+				t.Logf("rate limit: %v", err)
+				failures.Add(1)
+				return
+			}
+			if decision.Allowed {
+				allowed.Add(1)
+			}
+		}()
+	}
+	wait.Wait()
+	if failures.Load() != 0 || allowed.Load() != request.Limit {
+		t.Fatalf("allowed=%d failures=%d", allowed.Load(), failures.Load())
 	}
 }

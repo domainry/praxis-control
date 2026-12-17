@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ const (
 	nodeRegisterPath                   = NodeBasePath + "/register"
 	nodeHeartbeatPath                  = NodeBasePath + "/heartbeat"
 	maximumNodeRequestBytes      int64 = 4 << 20
-	nodeHeartbeatIntervalSeconds       = uint32(10)
+	nodeHeartbeatIntervalSeconds       = uint32(2)
 )
 
 type nodeHandler struct {
@@ -28,11 +29,29 @@ type nodeHandler struct {
 }
 
 type NodeApplication interface {
+	ReportMemberLimit(context.Context, domain.MemberLimitReport, time.Time) error
+	ReportVolumePressure(context.Context, domain.VolumePressureReport, time.Time) error
 	RegisterNode(context.Context, domain.NodeRegistrationRequest, time.Time) error
 	ProcessNodeHeartbeat(context.Context, domain.NodeHeartbeatRequest, time.Time) (domain.NodeHeartbeatResult, error)
 }
 
+func (f NodeApplicationFunctions) ReportVolumePressure(ctx context.Context, report domain.VolumePressureReport, now time.Time) error {
+	if f.Pressure == nil {
+		return domain.ErrInvalid
+	}
+	return f.Pressure(ctx, report, now)
+}
+
+func (f NodeApplicationFunctions) ReportMemberLimit(ctx context.Context, report domain.MemberLimitReport, now time.Time) error {
+	if f.Limit == nil {
+		return domain.ErrInvalid
+	}
+	return f.Limit(ctx, report, now)
+}
+
 type NodeApplicationFunctions struct {
+	Limit     func(context.Context, domain.MemberLimitReport, time.Time) error
+	Pressure  func(context.Context, domain.VolumePressureReport, time.Time) error
 	Register  func(context.Context, domain.NodeRegistrationRequest, time.Time) error
 	Heartbeat func(context.Context, domain.NodeHeartbeatRequest, time.Time) (domain.NodeHeartbeatResult, error)
 }
@@ -72,6 +91,29 @@ func (handler *nodeHandler) ServeHTTP(response http.ResponseWriter, request *htt
 	switch request.URL.Path {
 	case nodeRegisterPath:
 		handler.register(response, request)
+	case NodeBasePath + "/member-limit":
+		var report domain.MemberLimitReport
+		request.Body = http.MaxBytesReader(response, request.Body, 4096)
+		if decodeNodeRequest(request, &report) != nil {
+			writeError(response, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		if err := handler.application.ReportMemberLimit(request.Context(), report, handler.clock.Now().UTC()); err != nil {
+			writeNodeError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]any{"eventId": report.Event.EventID, "sequence": report.Event.Sequence})
+	case NodeBasePath + "/volume-pressure":
+		var report domain.VolumePressureReport
+		if request.ContentLength > 4096 || decodeNodeRequest(request, &report) != nil {
+			writeError(response, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		if err := handler.application.ReportVolumePressure(request.Context(), report, handler.clock.Now().UTC()); err != nil {
+			writeNodeError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]any{"eventId": report.Event.EventID, "sequence": report.Event.Sequence})
 	case nodeHeartbeatPath:
 		handler.heartbeat(response, request)
 	default:
@@ -92,6 +134,7 @@ func (handler *nodeHandler) register(response http.ResponseWriter, request *http
 		return
 	}
 	if err := handler.application.RegisterNode(request.Context(), registration, now); err != nil {
+		slog.Warn("node request rejected", "error", err)
 		writeNodeError(response, err)
 		return
 	}
@@ -115,6 +158,7 @@ func (handler *nodeHandler) heartbeat(response http.ResponseWriter, request *htt
 	}
 	result, err := handler.application.ProcessNodeHeartbeat(request.Context(), heartbeat, now)
 	if err != nil {
+		slog.Warn("node request rejected", "error", err)
 		writeNodeError(response, err)
 		return
 	}

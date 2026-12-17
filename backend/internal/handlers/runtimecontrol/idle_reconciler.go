@@ -11,7 +11,7 @@ const idleRuntimeBatchSize = 256
 
 type IdleRuntimeCapabilities interface {
 	ListIdleRuntimeCandidates(context.Context, domain.DriverKind, uint16) ([]RuntimeReconciliation, error)
-	RequestRemoteRuntimeIdleStop(context.Context, domain.RuntimeSpec, time.Time) error
+	RequestRemoteRuntimeIdleStop(context.Context, RuntimeReconciliation, time.Time) error
 	RecordObservation(context.Context, domain.Observation) error
 }
 
@@ -63,18 +63,32 @@ func reconcileIdleRuntime(
 	item RuntimeReconciliation,
 	now time.Time,
 ) error {
-	if item.Validate() != nil || item.Spec.Driver != driverKind || item.State != domain.StateReady {
+	if item.Validate() != nil || item.Spec.Driver != driverKind {
 		return domain.ErrObservationDrift
 	}
+	// A disabled user cannot obtain bootstrap credentials. Node verifies zero
+	// active runs and a safe checkpoint for every sleep command.
+	if item.Retiring && driverKind == domain.DriverRemoteDocker {
+		return capabilities.RequestRemoteRuntimeIdleStop(ctx, item, now)
+	}
+	if item.State != domain.StateReady {
+		return domain.ErrObservationDrift
+	}
+	eligible := func(activity domain.RuntimeActivity) bool {
+		if item.Retiring {
+			return activity.IsIdleAt(now)
+		}
+		return activity.HasReachedIdleThreshold(item.Spec.Resources.IdleTimeout, now)
+	}
 	activity, err := runtimes.RuntimeActivity(ctx, now, item.Spec.TenantID, string(item.Spec.RuntimeID))
-	if err != nil || !activity.HasReachedIdleThreshold(item.Spec.Resources.IdleTimeout, now) {
+	if err != nil || !eligible(activity) {
 		return err
 	}
 	quiesced, err := runtimes.QuiesceRuntime(ctx, now, item.Spec.TenantID, string(item.Spec.RuntimeID))
 	if err != nil {
 		return err
 	}
-	if !quiesced.HasReachedIdleThreshold(item.Spec.Resources.IdleTimeout, now) || quiesced.SafeCheckpoint == nil {
+	if !eligible(quiesced) || quiesced.SafeCheckpoint == nil {
 		_, resumeErr := runtimes.ResumeRuntime(ctx, now, item.Spec.TenantID, string(item.Spec.RuntimeID))
 		if resumeErr != nil {
 			return resumeErr
@@ -82,7 +96,7 @@ func reconcileIdleRuntime(
 		return nil
 	}
 	if driverKind == domain.DriverRemoteDocker {
-		if err := capabilities.RequestRemoteRuntimeIdleStop(ctx, item.Spec, now); err != nil {
+		if err := capabilities.RequestRemoteRuntimeIdleStop(ctx, item, now); err != nil {
 			_, _ = runtimes.ResumeRuntime(ctx, now, item.Spec.TenantID, string(item.Spec.RuntimeID))
 			return err
 		}

@@ -45,7 +45,7 @@ func (registry *Registry) ResolveVerified(
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("X-Secret-Key", connection.AccessToken)
-	response, err := runtimeHTTPClient().Do(request)
+	response, err := registry.doRuntimeRequest(connection, request)
 	if err != nil {
 		return Connection{}, ErrRuntimeConnectionUnavailable
 	}
@@ -67,6 +67,27 @@ func (registry *Registry) ResolveVerified(
 		return Connection{}, ErrRuntimeConnectionUnavailable
 	}
 	return connection, nil
+}
+
+// Endpoint reuse across Runtime revisions must never share a transport.
+func (registry *Registry) doRuntimeRequest(connection Connection, request *http.Request) (*http.Response, error) {
+	key := connectionKey(connection.TenantID, connection.RuntimeID)
+	registry.mutex.Lock()
+	if current, ok := registry.connections[key]; !ok || current != connection {
+		registry.mutex.Unlock()
+		return nil, ErrRuntimeConnectionUnavailable
+	}
+	if connection.Endpoint == memberURI {
+		registry.mutex.Unlock()
+		return registry.memberRequest(connection, request)
+	}
+	client := registry.clients[key]
+	if client == nil {
+		client = runtimeHTTPClient()
+		registry.clients[key] = client
+	}
+	registry.mutex.Unlock()
+	return client.Do(request)
 }
 
 func runtimeHTTPClient() *http.Client {
@@ -91,7 +112,7 @@ func (registry *Registry) invalidate(expected Connection) {
 	key := connectionKey(expected.TenantID, expected.RuntimeID)
 	registry.mutex.Lock()
 	if current, found := registry.connections[key]; found && current.AccessToken == expected.AccessToken && current.FencingRevision == expected.FencingRevision {
-		delete(registry.connections, key)
+		registry.removeLocked(key)
 	}
 	registry.mutex.Unlock()
 }

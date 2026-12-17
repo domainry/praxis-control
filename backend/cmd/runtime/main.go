@@ -10,9 +10,27 @@ import (
 	"time"
 
 	"github.com/domainry/praxis-control/internal/composition"
+	"github.com/domainry/praxis-control/internal/composition/noderegistry"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--issue-node-key" {
+		if len(os.Args) != 5 {
+			fmt.Fprintln(os.Stderr, "usage: --issue-node-key <pool-id> <node-public-key> <new-file>")
+			os.Exit(2)
+		}
+		if err := noderegistry.IssuePoolKey(os.Args[2], os.Args[3], os.Args[4]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--publish-github" {
+		if err := composition.PublishGitHub(os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--healthcheck" {
 		if err := runHealthcheck(os.Args[2]); err != nil {
 			os.Exit(1)

@@ -21,6 +21,9 @@ func (repository *SQLRepository) ResolveConversationRuntime(
 	if repository == nil || ctx == nil || input.Validate() != nil {
 		return handlers.ConversationRuntime{}, domain.ErrInvalid
 	}
+	if err := repository.authorizeWorkspaceGit(ctx, tenantID, userID, workspaceID); err != nil {
+		return handlers.ConversationRuntime{}, handlers.ErrConversationRuntimeNotFound
+	}
 	statement, arguments, err := query.NewSelectBuilder(repository.renderer, workspaceTable).Alias("w").Projections(
 		qualified("w", "tenant_id"), qualified("o", "user_id"), qualified("w", "workspace_id"), qualified("r", "runtime_id"),
 	).Join(ownerWorkspaceJoin("w", "o"), runtimeWorkspaceJoin("w", "r")).Where(query.And(

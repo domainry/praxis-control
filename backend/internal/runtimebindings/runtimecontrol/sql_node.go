@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/domainry/domainry-orm/query"
@@ -71,6 +72,20 @@ func (repository *SQLRepository) RegisterNode(
 		}
 	}()
 	now := time.Now().UTC().UnixMilli()
+	// Serialize registration with removal on the binding row.
+	if strings.HasPrefix(string(registration.NodeID), "pool-") {
+		stmt, args, e := query.NewUpdateBuilder(repository.renderer, poolBindingTable).Set("registered_at_ms", registration.RegistrationIssuedAt.UnixMilli()).Where(query.Equal("node_id", string(registration.NodeID))).Build()
+		if e != nil {
+			return e
+		}
+		result, e := transaction.ExecContext(ctx, stmt, args...)
+		if e != nil {
+			return e
+		}
+		if count, e := result.RowsAffected(); e != nil || count != 1 {
+			return handlers.ErrNodeAuthentication
+		}
+	}
 	if previousIssuedAt == nil {
 		statement, arguments, err := query.NewInsertBuilder(repository.renderer, nodeTable).Columns(
 			"node_id", "public_key", "registration_issued_at_ms", "heartbeat_sequence", "status", "descriptor_json", "capabilities_json",
@@ -144,13 +159,28 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 			return nil, err
 		}
 	}
+	if err := repository.confirmNodeRemovals(ctx, transaction, value); err != nil {
+		return nil, err
+	}
 	candidates, err := nodeRecoveryCandidates(ctx, transaction, repository.renderer, value)
 	if err != nil {
 		return nil, err
 	}
 	for _, observation := range value.RuntimeObservations {
+		if observation.State == domain.StateReady || observation.State == domain.StateProvisioning {
+			if err := ensureSpace(ctx, transaction, repository.renderer, observation.TenantID, "owner_key", string(observation.OwnerKey)); err != nil {
+				return nil, domain.ErrObservationDrift
+			}
+		}
 		spec, recoverable := candidates[observation.RuntimeID]
 		delete(candidates, observation.RuntimeID)
+		deleting, err := outstandingRuntimeCommand(ctx, transaction, repository.renderer, observation, domain.CommandDelete)
+		if err != nil {
+			return nil, err
+		}
+		if deleting && observation.State != domain.StateFailed {
+			continue
+		}
 		var supersededBy domain.RuntimeCommandKind
 		switch observation.State {
 		case domain.StateReady:

@@ -270,3 +270,34 @@ const infrastructureWire = {
 } as const;
 
 function jsonResponse(value: unknown, headers: Record<string, string> = {}, status = 200): Response { return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", ...headers } }); }
+
+test("two private bindings have distinct grants pinned to Control revisions", async () => {
+  const connectionRevision = "sha256:7e3528b1e249ab3f472e08c3a7a1ce89cfec7bbaa36721c591cfdd8b5be918b9";
+  const revisions: Record<string, string> = {
+    one: "sha256:3f6c1328623b2bd0f666d446f8e68f3c61ddcaa68bc2ec35bffa5d47e0aa5dff",
+    two: "sha256:65c9699c82cbb75e9ffe33fb88dd45eaa253c21d597d850538a7d82d6d7e8e3e",
+  };
+  const written: string[] = [];
+  const host: PraxisControlHost = {
+    locale: "en-US", hasCapability: () => true,
+    async issueRouteGrant(scope) {
+      assert.deepEqual(scope, { requestId: "grant-binding-"+scope.routeKey, routeKey: scope.routeKey, routeRevision: revisions[scope.routeKey],
+        connectionKey: "github-main", connectionRevision, secretId: "secret-a" });
+      return "grant-" + scope.routeKey;
+    },
+    async request(input) {
+      const body = JSON.parse(String(input.init?.body));
+      assert.equal(body.credential_grant_id, "grant-" + body.repository_binding_id);
+      assert.equal(body.binding_revision, revisions[body.repository_binding_id]);
+      assert.equal(body.credential_secret_id, undefined);
+      written.push(body.credential_grant_id);
+      return jsonResponse(createdRepositoryBindingWire, {}, 201);
+    },
+  };
+  for (const key of Object.keys(revisions)) {
+    await createRepositoryBinding(host, {repositoryBindingId: key, connectionId: "github-main",
+      repositoryPath: "org/"+key, defaultBranch: "main", access: "read_only", active: true},
+      "binding-"+key, undefined, {secretId:"secret-a", connectionRevision});
+  }
+  assert.deepEqual(written, ["grant-one","grant-two"]);
+});

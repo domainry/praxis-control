@@ -34,7 +34,6 @@ func (repository *SQLRepository) ResolveRuntimeAssignment(
 		query.EqualValue(query.QualifiedColumn("r", "runtime_id"), string(runtimeID)),
 		query.EqualValue(query.QualifiedColumn("r", "owner_key"), string(ownerKey)),
 		query.EqualValue(query.QualifiedColumn("r", "node_id"), string(nodeID)),
-		query.EqualValue(query.QualifiedColumn("r", "fencing_revision"), int64(fencingRevision)),
 	)).Limit(2).Build()
 	if err != nil {
 		return domain.Owner{}, domain.RuntimeSpec{}, err
@@ -59,6 +58,12 @@ func (repository *SQLRepository) ResolveRuntimeAssignment(
 	}
 	if err := rows.Err(); err != nil {
 		return domain.Owner{}, domain.RuntimeSpec{}, err
+	}
+	if spec.FencingRevision > fencingRevision && spec.Driver == domain.DriverRemoteDocker {
+		return domain.Owner{}, domain.RuntimeSpec{}, handlers.ErrRuntimeAssignmentSuperseded
+	}
+	if spec.FencingRevision != fencingRevision {
+		return domain.Owner{}, domain.RuntimeSpec{}, handlers.ErrRuntimeNotFound
 	}
 	return owner, spec, nil
 }

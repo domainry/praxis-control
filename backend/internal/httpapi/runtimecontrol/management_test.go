@@ -20,7 +20,7 @@ var managementTestNow = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
 func TestManagementPoliciesUsePublishedSecurityContract(t *testing.T) {
 	policies, err := buildManagementEndpointPolicies([]string{"https://console.example.com"})
-	if err != nil || len(policies) != 15 {
+	if err != nil || len(policies) != 34 {
 		t.Fatalf("policies=%d error=%v", len(policies), err)
 	}
 	securityPolicies := make([]protocol.ManagementEndpointSecurityPolicy, len(policies))
@@ -502,6 +502,9 @@ func (stub *authorizationStub) ResolveAccess(context.Context, identitysdk.Access
 
 func (stub *authorizationStub) Reauthorize(_ context.Context, request identitysdk.DecisionRequest) (identitysdk.AccessDecision, error) {
 	stub.calls++
+	if request.Facts["tenant_id"] != request.Identity.Principal.TenantID || request.Facts["user_id"] != request.Identity.Principal.UserID || request.Facts["endpoint_policy"] == nil {
+		return identitysdk.AccessDecision{}, errors.New("missing management resource facts")
+	}
 	return identitysdk.AccessDecision{
 		UserID: request.Identity.Principal.UserID, ObjectKey: request.Access.ObjectKey, Action: request.Access.Action,
 		Allowed: stub.allowed, AuthorizationRevision: request.Identity.Principal.AuthorizationRevision,
@@ -678,7 +681,7 @@ func (stub *managementQueriesStub) CreateRepositoryBinding(
 	return value, false, nil
 }
 
-func (stub *managementQueriesStub) RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error) {
+func (stub *managementQueriesStub) WorkspaceBindingForUser(context.Context, string, string, string) (domain.RepositoryBinding, error) {
 	return domain.NewRepositoryBinding("tenant-a", "binding-a", "connection-a", "acme/repository", "main", domain.RepositoryReadOnly, true)
 }
 
@@ -819,4 +822,50 @@ func decodeJSON[T any](t *testing.T, response *httptest.ResponseRecorder) T {
 		t.Fatal(err)
 	}
 	return value
+}
+
+func TestRuntimeActionTargetsOnlyAuthenticatedOwner(t *testing.T) {
+	principal := managementPrincipalFor(PermissionWorkspaceManage)
+	auth := &authenticatorStub{principal: principal}
+	called := 0
+	handler, err := NewManagementHandler(Config{
+		AllowedOrigins: []string{"https://console.example.com"}, Clock: fixedClock{}, RequestSnapshot: unavailableSnapshot,
+		ApplyRuntimeAction: func(_ context.Context, a domain.RuntimeAction, m domain.RepositoryMutation) (bool, error) {
+			called++
+			if m.TenantID != "tenant-a" || m.UserID != "user-a" || m.IdempotencyKey != "runtime-stop" || m.RequestDigest != a.Digest() || a.Fence != 1 || a.ID != "runtime-a" {
+				t.Fatalf("invalid operation %+v", m)
+			}
+			return false, nil
+		},
+	}, auth, &authorizationStub{allowed: true}, managementApplicationTestAdapter{queries: &managementQueriesStub{}}, &rateLimiterStub{decision: ManagementRateLimitDecision{Allowed: true}}, &securityRecorderStub{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(extra string, status int) {
+		body := `{"runtime_id":"runtime-a","execution_profile":"standard","fencing_revision":1,"action":"stop"` + extra + "}"
+		req := httptest.NewRequest(http.MethodPost, ManagementBasePath+"/runtimes/action", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer human-access-token")
+		req.Header.Set("Origin", "https://console.example.com")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "runtime-stop")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != status {
+			t.Fatalf("got %d want %d: %s", res.Code, status, res.Body)
+		}
+	}
+	send("", 403)
+	for _, p := range []string{PermissionWorkspaceRead, PermissionControlResourceRead} {
+		grant := managementPrincipalFor(p).AccessBundle
+		grant.DataPolicies[0].Key = p
+		principal.AccessBundle.DataPolicies = append(principal.AccessBundle.DataPolicies, grant.DataPolicies...)
+		principal.AccessBundle.FunctionGrants = append(principal.AccessBundle.FunctionGrants, grant.FunctionGrants...)
+	}
+	principal.AccessBundle.DataPolicies[0].DataScopes = []identitysdk.DataScope{identitysdk.DataScopeOwner}
+	principal.AccessBundle.DataPolicies[0].Predicate = identitysdk.Predicate{Fact: "owner_user_id", Operator: identitysdk.OperatorEqual, Value: "$subject.id"}
+	send(`,"user_id":"other"`, 400)
+	send("", 202)
+	if called != 1 {
+		t.Fatal(called)
+	}
 }

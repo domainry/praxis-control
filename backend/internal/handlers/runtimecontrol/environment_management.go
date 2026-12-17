@@ -19,12 +19,12 @@ type EnvironmentBlueprintPolicyCapabilities interface {
 }
 
 type CreateEnvironmentBlueprintCapabilities interface {
-	RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error)
+	WorkspaceBindingForUser(context.Context, string, string, string) (domain.RepositoryBinding, error)
 	CreateEnvironmentBlueprint(context.Context, domain.EnvironmentBlueprint, EnvironmentMutation) (domain.EnvironmentBlueprint, bool, error)
 }
 
 type CreateEnvironmentCapabilities interface {
-	RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error)
+	WorkspaceBindingForUser(context.Context, string, string, string) (domain.RepositoryBinding, error)
 	EnvironmentBlueprint(context.Context, string, string, uint64) (domain.EnvironmentBlueprint, error)
 	CreateEnvironment(context.Context, domain.Environment, EnvironmentMutation) (domain.Environment, bool, error)
 }
@@ -43,7 +43,7 @@ func CreateEnvironmentBlueprint(
 	if !input.HasValidMutationEnvelope() {
 		return domain.EnvironmentBlueprint{}, false, domain.ErrInvalid
 	}
-	binding, err := capabilities.RepositoryBinding(ctx, input.Principal.TenantID, strings.TrimSpace(input.RepositoryBindingID))
+	binding, err := capabilities.WorkspaceBindingForUser(ctx, input.Principal.TenantID, input.Principal.UserID, strings.TrimSpace(input.RepositoryBindingID))
 	if err != nil || !binding.Active {
 		return domain.EnvironmentBlueprint{}, false, domain.ErrInvalid
 	}
@@ -110,7 +110,7 @@ func CreateEnvironment(
 	if err != nil || !blueprint.Active {
 		return domain.Environment{}, false, domain.ErrInvalid
 	}
-	binding, err := capabilities.RepositoryBinding(ctx, input.Principal.TenantID, blueprint.RepositoryBindingID)
+	binding, err := capabilities.WorkspaceBindingForUser(ctx, input.Principal.TenantID, input.Principal.UserID, blueprint.RepositoryBindingID)
 	if err != nil || !binding.Active || binding.Revision != blueprint.RepositoryBindingRevision {
 		return domain.Environment{}, false, domain.ErrInvalid
 	}

@@ -18,13 +18,13 @@ import (
 )
 
 const (
-	ModuleBasePath = "/praxis/modules/praxis-control/0.5.12"
+	ModuleBasePath = "/praxis/modules/praxis-control/0.5.29"
 	manifestPath   = ModuleBasePath + "/module.json"
-	assetName      = "praxis-control-module.v0.5.12.js"
-	assetPath      = ModuleBasePath + "/" + assetName
+	assetName      = "praxis-control-module.v0.5.29.js"
+	AssetPath      = ModuleBasePath + "/" + assetName
 )
 
-//go:embed assets/module.json assets/praxis-control-module.v0.5.12.js
+//go:embed assets/module.json assets/praxis-control-module.v0.5.29.js
 var distribution embed.FS
 
 type descriptor struct {
@@ -110,7 +110,7 @@ func validateDescriptor(value descriptor, asset []byte) error {
 	sessionCapabilities := []string{"code.sessions.read"}
 	toolPolicyCapabilities := []string{"code.tool_policy.read"}
 	if value.Schema != "praxis-console-source-module-v1" || value.ModuleKey != "praxis-control" || value.OwnerService != "praxis-control" ||
-		value.Version != "0.5.12" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != assetPath ||
+		value.Version != "0.5.29" || value.ShellContractVersion != "praxis-console-shell-v1" || value.FrontendEntry != AssetPath ||
 		value.MinimumConsoleVersion != "0.1.0" || len(value.Routes) != 6 ||
 		!exactRoute(value.Routes[0], "/code/resources", "mountPraxisControlResourcesModule", resourceCapabilities) ||
 		!exactRoute(value.Routes[1], "/code/repositories", "mountPraxisControlRepositoriesModule", repositoryCapabilities) ||
@@ -126,7 +126,7 @@ func validateDescriptor(value descriptor, asset []byte) error {
 		!exactNavigation(value.Navigation[4], "development", "control-sessions", "/code/sessions", "search", map[string]string{"en-US": "Sessions", "zh-CN": "会话", "ja-JP": "セッション"}, sessionCapabilities) ||
 		!exactNavigation(value.Navigation[5], "security", "tool-policy", "/code/tool-policy", "shield-check", map[string]string{"en-US": "Tool policy", "zh-CN": "工具审批规则", "ja-JP": "ツールポリシー"}, toolPolicyCapabilities) ||
 		len(value.APIBindings) != 1 || value.APIBindings[0].Audience != "praxis-control" ||
-		!exactStrings(value.APIBindings[0].PathPrefixes, []string{"/api/control-management/v1/"}) ||
+		!exactStrings(value.APIBindings[0].PathPrefixes, []string{"/api/control-management/v1/", "/api/code/v1/workspaces/"}) ||
 		!exactStrings(value.APIBindings[0].Methods, []string{"GET", "POST"}) || value.APIBindings[0].BrowserSessionPath != "/api/code/v1/auth" ||
 		!exactStrings(value.Locales, []string{"en-US", "zh-CN", "ja-JP"}) {
 		return errors.New("Praxis Control frontend descriptor contract is invalid")
@@ -191,7 +191,7 @@ func (handler *routes) ServeHTTP(response http.ResponseWriter, request *http.Req
 		response.Header().Set("Cache-Control", "no-store")
 		response.Header().Set("Content-Type", "application/json")
 		handler.write(response, request, handler.manifest)
-	case assetPath:
+	case AssetPath:
 		response.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		response.Header().Set("ETag", handler.etag)

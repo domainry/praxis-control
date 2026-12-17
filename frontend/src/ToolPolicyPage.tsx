@@ -70,6 +70,7 @@ function PolicyWorkspace({ state, t, retry, select, canManage, edit }: { state: 
   if (!policy) return null;
   return <section className="pc-policy-workspace">
     {state.error ? <div className="pc-stale" role="status">{t.text("stale")} <Button variant="ghost" onClick={retry}>{t.text("retry")}</Button></div> : null}
+    {t.locale === "zh-CN" && <p className="pc-policy-hint">可按工具类型设置文件读写、命令执行、网络访问及外部集成的权限。{t.text("minimumRiskBoundaryDescription")}</p>}
     <div className="pc-policy-summary" aria-label={t.text("effectivePolicy")}>
       <SummaryFact label={t.text("defaultAction")} value={<ActionBadge value={policy.defaultAction} t={t} />} />
       <SummaryFact label={t.text("ruleCount")} value={t.number(policy.rules.length)} />
@@ -85,7 +86,6 @@ function SummaryFact({ label, value, wide = false }: { label: string; value: Rea
 
 function RuleTable({ rules, t, select, canManage, edit }: { rules: ToolPolicyRule[]; t: Translator; select(rule: ToolPolicyRule): void; canManage: boolean; edit(): void }) {
   const columns = useMemo<Array<ColumnDef<ToolPolicyRule>>>(() => [
-    { id: "rule", header: t.text("ruleId"), cell: ({ row }) => <code>{row.original.ruleId}</code> },
     { id: "origin", header: t.text("origin"), cell: ({ row }) => t.text(row.original.origin) },
     { id: "capability", header: t.text("capability"), cell: ({ row }) => t.text(row.original.capability) },
     { id: "provider", header: t.text("providerScope"), cell: ({ row }) => row.original.provider ? <code>{row.original.provider}</code> : t.text("allProviders") },

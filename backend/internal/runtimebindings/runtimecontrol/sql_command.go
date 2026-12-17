@@ -69,7 +69,7 @@ func enqueueRuntimeCommand(
 	order uint16,
 	now int64,
 ) error {
-	if ctx == nil || executor == nil || spec.Validate() != nil || spec.Driver != domain.DriverRemoteDocker ||
+	if ctx == nil || executor == nil || spec.Validate() != nil || (spec.Driver != domain.DriverRemoteDocker && kind != domain.CommandStop && kind != domain.CommandDelete) ||
 		kind.Validate() != nil || order == 0 || now <= 0 || kind == domain.CommandStop && !handlers.ValidScopeIdentifier(reason) ||
 		kind != domain.CommandStop && (reason != "" || sleep) {
 		return domain.ErrInvalid
@@ -246,7 +246,26 @@ func (repository *SQLRepository) ListNodeCommands(ctx context.Context, nodeID do
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return commands, nil
+	// Read the tenant directory after releasing the cursor (SQLite may use one connection).
+	allowed := map[string]bool{}
+	out := commands[:0]
+	for _, command := range commands {
+		if command.Kind == domain.CommandCreate || command.Kind == domain.CommandStart {
+			tenant := command.Spec.TenantID
+			if _, ok := allowed[tenant]; !ok {
+				plan, e := repository.projectState(ctx, tenant)
+				if e != nil {
+					return nil, e
+				}
+				allowed[tenant] = repository.ownsNode(plan, tenant, string(nodeID))
+			}
+			if !allowed[tenant] {
+				continue
+			}
+		}
+		out = append(out, command)
+	}
+	return out, nil
 }
 
 func scanNodeCommand(row rowScanner) (domain.QueuedRuntimeCommand, error) {

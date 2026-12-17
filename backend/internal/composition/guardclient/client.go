@@ -3,22 +3,19 @@ package guardclient
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/domainry/praxis-control/internal/runtimebindings/runtimecontrol/netpolicy"
+
+	"github.com/domainry/praxis-control/internal/composition/servicehttp"
 	identity "github.com/domainry/praxis-identity-sdk/serviceidentity"
 	protocol "github.com/domainry/praxis-protocol/go/v9"
 )
@@ -67,11 +64,11 @@ type Client struct {
 }
 
 func Open(config Config) (*Client, error) {
-	endpoint, developmentHost, err := validateEndpoint(config.Endpoint, config.Development, config.DevelopmentGuardHost)
+	endpoint, developmentHost, err := servicehttp.ValidateEndpoint(config.Endpoint, config.Development, config.DevelopmentGuardHost)
 	if err != nil {
 		return nil, err
 	}
-	httpClient, err := hardenedHTTPClient(endpoint, config.Development, developmentHost)
+	httpClient, err := servicehttp.New(endpoint, config.Development, developmentHost)
 	if err != nil {
 		return nil, err
 	}
@@ -262,83 +259,6 @@ func validateEvaluate(value EvaluateRequest) error {
 	return nil
 }
 
-func validateEndpoint(raw string, development bool, configuredDevelopmentHost string) (*url.URL, string, error) {
-	developmentHost := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(configuredDevelopmentHost), "."))
-	if developmentHost != "" && (!development || !validDNSName(developmentHost)) {
-		return nil, "", errors.New("Control Guard development host is invalid")
-	}
-	endpoint, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.RawPath != "" || (endpoint.Path != "" && endpoint.Path != "/") {
-		return nil, "", errors.New("Control Guard endpoint is invalid")
-	}
-	host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
-	loopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
-	scheme := strings.ToLower(endpoint.Scheme)
-	if scheme != "https" && !(development && scheme == "http" && (loopback || host == developmentHost)) {
-		return nil, "", errors.New("Control Guard endpoint must use HTTPS")
-	}
-	port := endpoint.Port()
-	if port == "" {
-		if scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
-	}
-	parsedPort, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || parsedPort == 0 || host == "" {
-		return nil, "", errors.New("Control Guard endpoint is invalid")
-	}
-	if address, err := netip.ParseAddr(host); err == nil && !allowedAddress(address.Unmap(), development, host, developmentHost) {
-		return nil, "", errors.New("Control Guard endpoint address is forbidden")
-	}
-	endpoint.Scheme, endpoint.Host, endpoint.Path = scheme, net.JoinHostPort(host, port), ""
-	return endpoint, developmentHost, nil
-}
-
-func hardenedHTTPClient(endpoint *url.URL, development bool, developmentHost string) (*http.Client, error) {
-	host, port := endpoint.Hostname(), endpoint.Port()
-	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
-	dialContext := func(ctx context.Context, network, address string) (net.Conn, error) {
-		addressHost, addressPort, err := net.SplitHostPort(address)
-		if err != nil || (network != "tcp" && network != "tcp4" && network != "tcp6") || !strings.EqualFold(strings.TrimSuffix(addressHost, "."), host) || addressPort != port {
-			return nil, ErrUnavailable
-		}
-		addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil || len(addresses) == 0 {
-			return nil, ErrUnavailable
-		}
-		for _, address := range addresses {
-			address = address.Unmap()
-			if !allowedAddress(address, development, host, developmentHost) {
-				return nil, ErrUnavailable
-			}
-			connection, err := dialer.DialContext(ctx, network, net.JoinHostPort(address.String(), port))
-			if err == nil {
-				return connection, nil
-			}
-		}
-		return nil, ErrUnavailable
-	}
-	transport := &http.Transport{
-		Proxy: nil, DialContext: dialContext, DisableCompression: true, ForceAttemptHTTP2: true,
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, ServerName: host},
-		MaxIdleConns:    16, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
-	}
-	return &http.Client{Transport: transport, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
-}
-
-func allowedAddress(address netip.Addr, development bool, host, developmentHost string) bool {
-	address = address.Unmap()
-	if netpolicy.IsAlwaysForbidden(address) {
-		return false
-	}
-	if address.IsLoopback() {
-		return development && (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == developmentHost)
-	}
-	return true
-}
-
 func validBearer(value string) bool {
 	return value != "" && len(value) <= 16<<10 && value == strings.TrimSpace(value) && !strings.ContainsAny(value, " \t\r\n")
 }
@@ -350,18 +270,6 @@ func validIdentifier(value string) bool {
 	for _, character := range value {
 		if character != '-' && character != '_' && character != '.' && character != ':' &&
 			(character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') {
-			return false
-		}
-	}
-	return true
-}
-
-func validDNSName(value string) bool {
-	if value == "" || len(value) > 253 || strings.Contains(value, "..") {
-		return false
-	}
-	for _, label := range strings.Split(value, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}
 	}

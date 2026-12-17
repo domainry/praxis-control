@@ -39,7 +39,7 @@ func TestRuntimeWorkspacePolicyContainsOnlyCredentialFreeRepositoryRoute(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	command, err := runtimeWorkspaceCommand(t.Context(), repository, workspacePolicyStub{}, workspace)
+	command, err := runtimeWorkspaceCommand(t.Context(), repository, workspacePolicyStub{}, workspace, "user-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func (stub *workspaceRepositoryStub) RuntimeForOwner(context.Context, domain.Own
 	return domain.RuntimeSpec{}, "", domain.ErrNotFound
 }
 
-func (stub *workspaceRepositoryStub) SelectRuntimeNode(context.Context, domain.RuntimeResourceRequest, time.Time) (domain.NodeID, error) {
+func (stub *workspaceRepositoryStub) SelectRuntimeNode(context.Context, domain.Owner, domain.RuntimeResourceRequest, time.Time) (domain.NodeID, error) {
 	stub.calls++
 	stub.nodeSelections++
 	return "node-a", nil
@@ -245,7 +245,7 @@ func (stub *workspaceRepositoryStub) ApplyWorkspaceObservation(context.Context, 
 	return nil
 }
 
-func (stub *workspaceRepositoryStub) RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error) {
+func (stub *workspaceRepositoryStub) WorkspaceBindingForUser(context.Context, string, string, string) (domain.RepositoryBinding, error) {
 	stub.calls++
 	if stub.bindingErr != nil {
 		return domain.RepositoryBinding{}, stub.bindingErr

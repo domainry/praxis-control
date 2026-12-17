@@ -67,17 +67,18 @@ func (repository *SQLRepository) CreateWorkspaceCommand(
 	if err := verifyWorkspaceOwner(ctx, transaction, repository.renderer, owner, workspace.OwnerKey); err != nil {
 		return domain.Workspace{}, false, err
 	}
-	statement, arguments, err := query.NewInsertBuilder(repository.renderer, workspaceTable).Columns(workspaceColumns...).Values(workspaceValues(workspace)...).Build()
+	stmt, args, err := buildRuntimeByOwnerQuery(repository.renderer, owner.TenantID, workspace.OwnerKey)
 	if err != nil {
 		return domain.Workspace{}, false, err
 	}
-	if _, err := transaction.ExecContext(ctx, statement, arguments...); err != nil {
-		if repository.profile.ClassifyError(err) == ormdriver.ErrorConstraintViolation {
-			return domain.Workspace{}, false, domain.ErrConflict
-		}
+	_, runtimeState, err := scanRuntime(transaction.QueryRowContext(ctx, stmt, args...))
+	if err != nil || runtimeState == domain.StateStopping || runtimeState == domain.StateStopped {
+		return domain.Workspace{}, false, domain.ErrConflict
+	}
+	if err := ensureSpace(ctx, transaction, repository.renderer, owner.TenantID, "user_id", owner.UserID); err != nil {
 		return domain.Workspace{}, false, err
 	}
-	if err := repository.insertWorkspaceCommand(ctx, transaction, command); err != nil {
+	if err := repository.insertWorkspace(ctx, transaction, workspace, command); err != nil {
 		return domain.Workspace{}, false, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
@@ -125,29 +126,38 @@ func (repository *SQLRepository) RequestWorkspaceState(
 	if err != nil {
 		return domain.Workspace{}, false, err
 	}
-	if !validWorkspaceTransition(current.State, command.Kind, desired, state) {
+	if current.DesiredState == domain.WorkspaceDesiredDeleted {
+		return domain.Workspace{}, false, domain.ErrConflict
+	}
+	statement, arguments, err := buildRuntimeByOwnerQuery(repository.renderer, tenantID, current.OwnerKey)
+	if err != nil {
+		return domain.Workspace{}, false, err
+	}
+	runtime, runtimeState, err := scanRuntime(transaction.QueryRowContext(ctx, statement, arguments...))
+	if err != nil {
+		return domain.Workspace{}, false, err
+	}
+	if runtimeState == domain.StateStopping {
+		return domain.Workspace{}, false, domain.ErrConflict
+	}
+	observed := current.State
+	if observed == domain.WorkspaceReady && runtimeState != domain.StateReady {
+		observed = domain.WorkspaceUnavailable
+	}
+	if !validWorkspaceTransition(observed, command.Kind, desired, state) {
 		return domain.Workspace{}, false, domain.ErrConflict
 	}
 	next, err := current.Request(desired, state, command.CommandID, deleteData, now)
 	if err != nil {
 		return domain.Workspace{}, false, err
 	}
-	if desired == domain.WorkspaceDesiredReady {
-		statement, arguments, err := buildRuntimeByOwnerQuery(repository.renderer, tenantID, current.OwnerKey)
-		if err != nil {
+	// A previously applied workspace must reach the runtime for data deletion.
+	if (desired == domain.WorkspaceDesiredReady || (desired == domain.WorkspaceDesiredDeleted && current.AppliedPolicyRevision != "")) && (runtimeState == domain.StateStopped || runtimeState == domain.StateFailed) {
+		if err := requestRuntimeStart(ctx, transaction, repository.renderer, runtime, runtimeState, now.UTC()); err != nil {
 			return domain.Workspace{}, false, err
-		}
-		runtime, runtimeState, err := scanRuntime(transaction.QueryRowContext(ctx, statement, arguments...))
-		if err != nil {
-			return domain.Workspace{}, false, err
-		}
-		if runtimeState == domain.StateStopped {
-			if err := wakeRuntime(ctx, transaction, repository.renderer, runtime, now.UTC()); err != nil {
-				return domain.Workspace{}, false, err
-			}
 		}
 	}
-	statement, arguments, err := query.NewUpdateBuilder(repository.renderer, workspaceTable).
+	statement, arguments, err = query.NewUpdateBuilder(repository.renderer, workspaceTable).
 		Set("desired_state", string(next.DesiredState)).Set("state", string(next.State)).Set("desired_revision", int64(next.DesiredRevision)).
 		Set("desired_command_id", next.DesiredCommandID).Set("delete_data", next.DeleteData).Set("last_error_code", "").Set("updated_at_ms", next.UpdatedAt.UnixMilli()).
 		Where(query.And(
@@ -177,7 +187,7 @@ func (repository *SQLRepository) RequestWorkspaceState(
 func validWorkspaceTransition(current domain.WorkspaceState, kind domain.WorkspaceCommandKind, desired domain.WorkspaceDesiredState, next domain.WorkspaceState) bool {
 	switch kind {
 	case domain.WorkspaceCommandStart:
-		return current == domain.WorkspaceStopped && desired == domain.WorkspaceDesiredReady && next == domain.WorkspaceStarting
+		return (current == domain.WorkspaceStopped || current == domain.WorkspaceUnavailable || current == domain.WorkspaceFailed) && desired == domain.WorkspaceDesiredReady && next == domain.WorkspaceStarting
 	case domain.WorkspaceCommandStop:
 		return current == domain.WorkspaceReady && desired == domain.WorkspaceDesiredStopped && next == domain.WorkspaceStopping
 	case domain.WorkspaceCommandSleep:
@@ -518,4 +528,24 @@ func scanWorkspaceReconciliation(row rowScanner) (domain.WorkspaceReconciliation
 
 func validTenant(value string) bool {
 	return domain.Owner{TenantID: value, UserID: "validation", ExecutionProfile: "validation"}.Validate() == nil
+}
+
+func (repository *SQLRepository) insertWorkspace(ctx context.Context, transaction workspaceTransaction, workspace domain.Workspace, command domain.WorkspaceCommandRecord) error {
+	if workspace.Validate() != nil || command.Validate() != nil {
+		return domain.ErrInvalid
+	}
+	statement, arguments, err := query.NewInsertBuilder(repository.renderer, workspaceTable).Columns(workspaceColumns...).Values(workspaceValues(workspace)...).Build()
+	if err != nil {
+		return err
+	}
+	if _, err := transaction.ExecContext(ctx, statement, arguments...); err != nil {
+		if repository.profile.ClassifyError(err) == ormdriver.ErrorConstraintViolation {
+			return domain.ErrConflict
+		}
+		return err
+	}
+	if err := repository.insertWorkspaceCommand(ctx, transaction, command); err != nil {
+		return err
+	}
+	return nil
 }

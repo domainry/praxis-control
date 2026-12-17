@@ -4,12 +4,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 )
+
+var ErrRuntimeAssignmentSuperseded = fmt.Errorf("runtime revision superseded: %w", ErrRuntimeNotFound)
 
 type NodeCommandCapabilities interface {
 	LoadNodeRegistration(context.Context, domain.NodeID) (domain.NodeRegistration, error)
@@ -32,7 +36,7 @@ type RuntimeConnectionPublisherCapabilities interface {
 }
 
 type NodeRelayCommandSourceCapabilities interface {
-	RelayCommands(domain.NodeID, time.Time) ([]domain.NodeCommand, error)
+	RelayCommands(context.Context, domain.NodeRegistration, []domain.RuntimeConnection, time.Time) ([]domain.NodeCommand, error)
 }
 
 type NodeHeartbeatProofCapabilities interface {
@@ -73,6 +77,8 @@ func ProcessNodeHeartbeat(
 	launchReceipts := make([]domain.RuntimeLaunchReceipt, 0, len(request.ObservedRuntimes))
 	runtimeObservations := make([]domain.Observation, 0, len(request.ObservedRuntimes))
 	commandObservations := make([]domain.RuntimeCommandObservation, 0, len(request.ObservedRuntimes))
+	superseded := map[domain.RuntimeID]uint64{}
+	retired := map[domain.RuntimeID]bool{}
 	for _, observation := range request.ObservedRuntimes {
 		lease, found := leases[string(observation.RuntimeID)]
 		if !found || !observation.MatchesHeartbeatLease(request.NodeID, lease) {
@@ -85,12 +91,21 @@ func ProcessNodeHeartbeat(
 		var owner domain.Owner
 		var spec domain.RuntimeSpec
 		if observation.Status == domain.NodeRuntimeReady {
+			if request.Capabilities.MonitorOnly() {
+				return domain.NodeHeartbeatResult{}, ErrRuntimePrincipalRejected
+			}
 			if !observation.HasCompleteReadyArtifacts() {
 				return domain.NodeHeartbeatResult{}, ErrRuntimePrincipalRejected
 			}
 			principalObservation.AccessToken = observation.PrincipalAccess.AccessToken
 			principalObservation.Audience = observation.PrincipalAccess.Audience
 			assignment, principal, validateErr := ValidateRuntimePrincipalObservation(ctx, capabilities, authority, principalObservation, now)
+			// An inactive principal never publishes a connection or receives a
+			// renewal. A confirmed departure still needs the signed stop command.
+			if errors.Is(validateErr, domain.ErrRuntimeInactive) && confirmedDeparture(ctx, capabilities, principalObservation, observation.ImageDigest) {
+				retired[observation.RuntimeID] = true
+				continue
+			}
 			if validateErr != nil {
 				return domain.NodeHeartbeatResult{}, validateErr
 			}
@@ -110,7 +125,7 @@ func ProcessNodeHeartbeat(
 				Endpoint: observation.ControlEndpoint, AccessToken: observation.Access.Token, AccessExpiresAt: observation.Access.ExpiresAt,
 				PrincipalAccessToken: observation.PrincipalAccess.AccessToken, PrincipalExpiresAt: principal.ExpiresAt,
 				ControlToken: observation.ControlAccess.Token, ControlExpiresAt: observation.ControlAccess.ExpiresAt,
-				FencingRevision: assignment.Spec.FencingRevision, AuthorizationRevision: principal.AuthorizationRevision,
+				RuntimeKeyThumbprint: principal.PublicKeyThumbprint, FencingRevision: assignment.Spec.FencingRevision, AuthorizationRevision: principal.AuthorizationRevision,
 				SupportsEncryptedRelay: request.Capabilities.SupportsEncryptedRelay,
 			})
 		} else {
@@ -120,6 +135,11 @@ func ProcessNodeHeartbeat(
 			resolvedOwner, resolvedSpec, resolveErr := capabilities.ResolveRuntimeAssignment(
 				ctx, principalObservation.RuntimeID, principalObservation.OwnerKey, principalObservation.NodeID, principalObservation.FencingRevision,
 			)
+			// A stopped container can outlive its assignment in the node's lease list.
+			if observation.Status == domain.NodeRuntimeStopped && errors.Is(resolveErr, ErrRuntimeAssignmentSuperseded) {
+				superseded[observation.RuntimeID] = lease.FencingRevision
+				continue
+			}
 			if resolveErr != nil || resolvedOwner.Validate() != nil || resolvedSpec.Validate() != nil {
 				return domain.NodeHeartbeatResult{}, domain.ErrObservationDrift
 			}
@@ -161,11 +181,15 @@ func ProcessNodeHeartbeat(
 	if err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
-	relay, err := relayCommands.RelayCommands(request.NodeID, now)
+	relay, err := relayCommands.RelayCommands(ctx, registration, publishedConnections, now)
 	if err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
-	durableCommands = append(durableCommands, relay...)
+	for _, tunnel := range relay {
+		if !request.Capabilities.MonitorOnly() && !retired[tunnel.Relay.Access.Scope.RuntimeID] {
+			durableCommands = append(durableCommands, tunnel)
+		}
+	}
 	if err := capabilities.MarkNodeCommandsDelivered(ctx, request.NodeID, runtimeDelivered, now); err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
@@ -176,11 +200,28 @@ func ProcessNodeHeartbeat(
 	if err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
-	durableCommands = append(durableCommands, renewalCommands(request, missing, now)...)
+	for _, renewal := range renewalCommands(request, missing, now) {
+		lease := renewal.Runtime.Lease
+		if !retired[lease.RuntimeID] && superseded[lease.RuntimeID] != lease.FencingRevision {
+			durableCommands = append(durableCommands, renewal)
+		}
+	}
 	connections.ReplaceNodeConnections(request.NodeID, publishedConnections)
 	return domain.NodeHeartbeatResult{AcknowledgedSequence: request.Sequence, AcknowledgedAt: now.UTC(), Commands: durableCommands}, nil
 }
 
+type departureLookup interface {
+	ProjectOwnerDeparted(context.Context, domain.Owner) bool
+}
+
+func confirmedDeparture(ctx context.Context, caps ResolveRuntimeAssignmentCapabilities, input RuntimePrincipalObservation, image string) bool {
+	lookup, ok := caps.(departureLookup)
+	if !ok {
+		return false
+	}
+	owner, spec, err := caps.ResolveRuntimeAssignment(ctx, input.RuntimeID, input.OwnerKey, input.NodeID, input.FencingRevision)
+	return err == nil && owner.Validate() == nil && spec.Validate() == nil && spec.TenantID == owner.TenantID && spec.RuntimeID == input.RuntimeID && spec.NodeID == input.NodeID && spec.FencingRevision == input.FencingRevision && spec.OwnerKey == input.OwnerKey && spec.Driver == domain.DriverRemoteDocker && spec.Image.Digest == image && lookup.ProjectOwnerDeparted(ctx, owner)
+}
 func observedRuntimeState(status domain.NodeRuntimeStatus) (domain.RuntimeState, error) {
 	switch status {
 	case domain.NodeRuntimeRequested, domain.NodeRuntimeCreating, domain.NodeRuntimeStarting:
@@ -263,13 +304,24 @@ func prepareDurableNodeCommands(
 	commands := make([]domain.NodeCommand, 0, 32)
 	runtimeDelivered := make([]string, 0, len(queued))
 	for _, command := range queued {
+		if request.Capabilities.MonitorOnly() && command.Kind != domain.CommandStop && command.Kind != domain.CommandDelete {
+			continue
+		}
 		cmdCtx, childTraceparent := domain.WithDerivedTraceparent(ctx, command.Traceparent)
 		value, buildErr := buildDurableNodeCommand(cmdCtx, authority, command, childTraceparent, now)
+		if errors.Is(buildErr, errBootstrapUnavailable) && ctx.Err() == nil {
+			// Leave the start pending without blocking lease renewals for the rest of the node.
+			slog.WarnContext(ctx, "Runtime bootstrap deferred", "runtime_id", command.Spec.RuntimeID)
+			continue
+		}
 		if buildErr != nil {
 			return nil, nil, nil, buildErr
 		}
 		commands = append(commands, value)
 		runtimeDelivered = append(runtimeDelivered, command.CommandID)
+	}
+	if request.Capabilities.MonitorOnly() {
+		return commands, runtimeDelivered, nil, nil
 	}
 	snapshotQueued, err := capabilities.ListNodeSnapshotCommands(ctx, request.NodeID, uint16(32-len(commands)))
 	if err != nil {
@@ -315,6 +367,8 @@ func buildSnapshotNodeCommand(dispatch SnapshotDispatch, capability domain.Artif
 	}, nil
 }
 
+var errBootstrapUnavailable = errors.New("runtime bootstrap unavailable")
+
 func buildDurableNodeCommand(
 	ctx context.Context,
 	authority RuntimePrincipalAuthorityCapabilities,
@@ -351,7 +405,7 @@ func buildDurableNodeCommand(
 	case domain.CommandStart:
 		credential, err := authority.IssueRuntimeBootstrap(ctx, command.Owner, command.Spec, now)
 		if err != nil {
-			return domain.NodeCommand{}, err
+			return domain.NodeCommand{}, fmt.Errorf("%w: %w", errBootstrapUnavailable, err)
 		}
 		value.Action, value.Identity = domain.RuntimeNodeStart, credential
 	case domain.CommandStop:

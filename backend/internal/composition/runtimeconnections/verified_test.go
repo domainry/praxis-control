@@ -99,3 +99,59 @@ func TestResolveVerifiedRejectsRuntimeIdentityMismatch(t *testing.T) {
 		t.Fatal("mismatched Runtime connection remained cached")
 	}
 }
+
+func TestRuntimeRequestsReuseOnlyUnchangedConnection(t *testing.T) {
+	peers := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peers <- r.RemoteAddr
+		if r.URL.Path == runtimeIdentityPath {
+			if r.Header.Get("X-Secret-Key") != "access" || r.Header.Get("X-Praxis-Control-Token") != "" {
+				t.Error("identity authority changed")
+			}
+		} else if r.Header.Get("X-Praxis-Control-Token") != "control" || r.Header.Get("X-Secret-Key") != "" {
+			t.Error("command authority changed")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"runtimeId":"runtime-a"}`))
+	}))
+	defer server.Close()
+	registry, err := NewRegistry(&Policy{development: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	c := Connection{Driver: domain.DriverLocalDocker, TenantID: "tenant-a", UserID: "user-a", RuntimeID: "runtime-a", Endpoint: server.URL, AccessToken: "access", ControlToken: "control", AccessExpiresAt: now.Add(time.Minute), FencingRevision: 3}
+	verify := func() string {
+		t.Helper()
+		if _, err := registry.ResolveVerified(t.Context(), now, c.TenantID, c.RuntimeID); err != nil {
+			t.Fatal(err)
+		}
+		return <-peers
+	}
+	registry.ReplaceNodeConnections("", []Connection{c})
+	first := verify()
+	var result struct {
+		RuntimeID string `json:"runtimeId"`
+	}
+	if _, err := registry.runtimeControlRequest(t.Context(), c, http.MethodPost, "/praxis/v1/runtime/workspaces/command", nil, http.StatusOK, &result); err != nil {
+		t.Fatal(err)
+	}
+	if <-peers != first || result.RuntimeID != c.RuntimeID {
+		t.Fatal("command opened a second connection")
+	}
+	registry.ReplaceNodeConnections("", []Connection{c})
+	if verify() != first {
+		t.Fatal("unchanged publication dropped connection")
+	}
+	c.FencingRevision++
+	registry.ReplaceNodeConnections("", []Connection{c})
+	second := verify()
+	if second == first {
+		t.Fatal("connection survived fencing change")
+	}
+	registry.invalidate(c)
+	registry.ReplaceNodeConnections("", []Connection{c})
+	if verify() == second {
+		t.Fatal("invalidated connection was reused")
+	}
+}

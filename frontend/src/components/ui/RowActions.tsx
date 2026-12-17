@@ -25,7 +25,7 @@ export function RowActions({ actions, moreLabel, maxInline = 3, className = "" }
   const overflow = visible.slice(maxInline);
 
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<{ top: number; left: number }>();
+  const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number }>();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -33,13 +33,16 @@ export function RowActions({ actions, moreLabel, maxInline = 3, className = "" }
     if (!open || !triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
     const menuWidth = menuRef.current?.offsetWidth ?? 156;
-    const menuHeight = menuRef.current?.offsetHeight ?? overflow.length * 34 + 10;
+    const menuHeight = menuRef.current ? menuRef.current.scrollHeight + 2 : overflow.length * 34 + 10;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
     const left = Math.max(8, Math.min(rect.right - menuWidth, viewportWidth - menuWidth - 8));
-    const fitsBelow = rect.bottom + 4 + menuHeight <= viewportHeight - 8;
-    const top = fitsBelow ? rect.bottom + 4 : Math.max(8, rect.top - menuHeight - 4);
-    setPosition({ top, left });
+    const below = viewportHeight - rect.bottom - 12;
+    const above = rect.top - 12;
+    const openBelow = menuHeight <= below || below >= above;
+    const maxHeight = Math.max(0, openBelow ? below : above);
+    const top = openBelow ? rect.bottom + 4 : rect.top - Math.min(menuHeight, maxHeight) - 4;
+    setPosition({ top, left, maxHeight });
   }, [open, overflow.length]);
 
   useEffect(() => {
@@ -56,16 +59,17 @@ export function RowActions({ actions, moreLabel, maxInline = 3, className = "" }
         triggerRef.current?.focus();
       }
     }
-    function handleScroll() {
+    function handleScroll(event: Event) {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       setOpen(false);
     }
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", handleScroll);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleScroll);
     };
@@ -116,7 +120,7 @@ export function RowActions({ actions, moreLabel, maxInline = 3, className = "" }
                   ref={menuRef}
                   role="menu"
                   className="pc-row-actions__menu"
-                  style={position ? { top: `${position.top}px`, left: `${position.left}px` } : { visibility: "hidden" }}
+                  style={position ?? { visibility: "hidden" }}
                   onClick={(event) => event.stopPropagation()}
                   onKeyDown={(event) => event.stopPropagation()}
                 >

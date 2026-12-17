@@ -96,3 +96,20 @@ func TestOpenSQLiteRejectsLinksBroadFileAndWritableDirectory(t *testing.T) {
 		t.Fatal("SQLite accepted a group/world writable directory")
 	}
 }
+
+func TestExplicitDevelopmentSQLite(t *testing.T) {
+	t.Setenv("PRAXIS_CONTROL_DEVELOPMENT", "true")
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+	t.Setenv("APP_DB_PATH", "")
+	t.Setenv("DATABASE_DSN", "")
+	path := filepath.Join(t.TempDir(), "control.db")
+	t.Setenv("PRAXIS_CONTROL_SQLITE_PATH", path)
+	cfg, err := ConfigFromEnvironment()
+	if err != nil || cfg.SQLitePath != path || cfg.Driver != "sqlite" {
+		t.Fatal(cfg, err)
+	}
+	t.Setenv("DATABASE_DSN", "postgres://other")
+	if _, err := ConfigFromEnvironment(); err == nil {
+		t.Fatal("two databases")
+	}
+}

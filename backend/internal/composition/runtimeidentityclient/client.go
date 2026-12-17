@@ -198,7 +198,7 @@ func (client *Client) IntrospectRuntimePrincipal(
 		return domain.RuntimePrincipal{}, err
 	}
 	if !result.Active {
-		return domain.RuntimePrincipal{}, errors.New("runtime principal is inactive")
+		return domain.RuntimePrincipal{}, domain.ErrRuntimeInactive
 	}
 	principal := domain.RuntimePrincipal{
 		TenantID: result.TenantID, UserID: result.UserID, RuntimeID: domain.RuntimeID(result.RuntimeID),

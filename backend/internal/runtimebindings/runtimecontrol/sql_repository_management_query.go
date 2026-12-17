@@ -134,7 +134,7 @@ func buildRepositoryBindingManagementSelect(renderer query.Renderer, input handl
 }
 
 func gitConnectionManagementPredicate(input handlers.GitConnectionManagementQuery) query.Predicate {
-	predicates := []query.Predicate{query.EqualValue(query.QualifiedColumn("c", "tenant_id"), input.TenantID)}
+	predicates := []query.Predicate{query.EqualValue(query.QualifiedColumn("c", "tenant_id"), input.TenantID), query.EqualValue(query.QualifiedColumn("c", "deleted"), false)}
 	if input.Provider != "" {
 		predicates = append(predicates, query.EqualValue(query.QualifiedColumn("c", "provider"), string(input.Provider)))
 	}

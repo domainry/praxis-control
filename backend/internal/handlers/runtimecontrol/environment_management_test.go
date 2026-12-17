@@ -71,7 +71,7 @@ type environmentManagementStub struct {
 	environmentMutation EnvironmentMutation
 }
 
-func (stub *environmentManagementStub) RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error) {
+func (stub *environmentManagementStub) WorkspaceBindingForUser(context.Context, string, string, string) (domain.RepositoryBinding, error) {
 	return stub.binding, nil
 }
 

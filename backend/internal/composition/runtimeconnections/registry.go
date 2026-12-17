@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ func validateConnection(value Connection, now time.Time, policy *Policy) error {
 		value.PrincipalExpiresAt.UTC().After(now.UTC().Add(time.Hour)) {
 		return errors.New("Runtime connection lifetime is invalid")
 	}
-	if _, err := policy.ValidateEndpoint(value.NodeID, value.Endpoint); err != nil {
+	if _, err := remoteEndpoint(policy, value); err != nil {
 		return err
 	}
 	return nil
@@ -49,8 +50,10 @@ func validateConnection(value Connection, now time.Time, policy *Policy) error {
 type NativeModelResolver func(requestedModelID string, mode protocol.CodingAgentMode) (protocol.RuntimeNativeModelRoute, bool)
 
 type Registry struct {
+	members             memberBroker
 	mutex               sync.RWMutex
 	connections         map[string]Connection
+	clients             map[string]*http.Client
 	policy              *Policy
 	nativeModelResolver NativeModelResolver
 }
@@ -59,7 +62,7 @@ func NewRegistry(policy *Policy) (*Registry, error) {
 	if policy == nil {
 		return nil, errors.New("Runtime connection policy is required")
 	}
-	return &Registry{connections: make(map[string]Connection), policy: policy}, nil
+	return &Registry{connections: make(map[string]Connection), clients: make(map[string]*http.Client), policy: policy}, nil
 }
 
 func (registry *Registry) SetNativeModelResolver(resolver NativeModelResolver) {
@@ -95,16 +98,37 @@ func (registry *Registry) ReplaceNodeConnections(nodeID domain.NodeID, values []
 	if registry == nil {
 		return
 	}
+	next := make(map[string]Connection, len(values))
+	for _, value := range values {
+		next[connectionKey(value.TenantID, value.RuntimeID)] = value
+	}
 	registry.mutex.Lock()
 	defer registry.mutex.Unlock()
 	for key, value := range registry.connections {
 		if value.NodeID == string(nodeID) {
-			delete(registry.connections, key)
+			if _, retained := next[key]; !retained {
+				registry.removeLocked(key)
+			}
 		}
 	}
-	for _, value := range values {
-		registry.connections[connectionKey(value.TenantID, value.RuntimeID)] = value
+	for key, value := range next {
+		registry.storeLocked(key, value)
 	}
+}
+
+func (registry *Registry) storeLocked(key string, value Connection) {
+	if current, ok := registry.connections[key]; ok && current != value {
+		registry.removeLocked(key)
+	}
+	registry.connections[key] = value
+}
+
+func (registry *Registry) removeLocked(key string) {
+	if client := registry.clients[key]; client != nil {
+		client.CloseIdleConnections()
+		delete(registry.clients, key)
+	}
+	delete(registry.connections, key)
 }
 
 func (registry *Registry) RegisterDirectRuntime(
@@ -145,14 +169,14 @@ func (registry *Registry) RegisterDirectRuntime(
 		FencingRevision: spec.FencingRevision,
 	}
 	registry.mutex.Lock()
-	registry.connections[connectionKey(connection.TenantID, connection.RuntimeID)] = connection
+	registry.storeLocked(connectionKey(connection.TenantID, connection.RuntimeID), connection)
 	registry.mutex.Unlock()
 	return nil
 }
 
 func (registry *Registry) validateEndpoint(connection Connection) (*url.URL, error) {
 	if connection.Driver == domain.DriverRemoteDocker {
-		return registry.policy.ValidateEndpoint(connection.NodeID, connection.Endpoint)
+		return remoteEndpoint(registry.policy, connection)
 	}
 	return registry.policy.ValidateDirectEndpoint(connection.Driver, connection.Endpoint)
 }
@@ -191,7 +215,7 @@ func (registry *Registry) resolve(now time.Time, tenantID, runtimeID string) (Co
 		if found {
 			registry.mutex.Lock()
 			if current, exists := registry.connections[key]; exists && !current.AccessExpiresAt.After(now.UTC()) {
-				delete(registry.connections, key)
+				registry.removeLocked(key)
 			}
 			registry.mutex.Unlock()
 		}

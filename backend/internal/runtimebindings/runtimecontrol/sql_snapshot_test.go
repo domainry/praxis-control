@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/domainry/domainry-orm/query"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	handlers "github.com/domainry/praxis-control/internal/handlers/runtimecontrol"
 )
@@ -179,10 +180,14 @@ func reserveReadyRemoteRuntime(
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := repository.database.ExecContext(t.Context(),
-		"UPDATE praxis_runtimes SET state = ?, observed_at_ms = ?, updated_at_ms = ? WHERE tenant_id = ? AND runtime_id = ?",
-		string(domain.StateReady), time.Now().UTC().UnixMilli(), time.Now().UTC().UnixMilli(), tenantID, runtimeID,
-	)
+	now := time.Now().UTC().UnixMilli()
+	stmt, args, err := query.NewUpdateBuilder(repository.renderer, runtimeTable).
+		Set("state", string(domain.StateReady)).Set("observed_at_ms", now).Set("updated_at_ms", now).
+		Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("runtime_id", runtimeID))).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := repository.database.ExecContext(t.Context(), stmt, args...)
 	if err != nil {
 		t.Fatal(err)
 	}

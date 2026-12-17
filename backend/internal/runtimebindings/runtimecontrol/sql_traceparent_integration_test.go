@@ -45,6 +45,8 @@ func TestPostgresDurableCommandAndOutboxTraceparentContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Storage fixtures exercise allocation independently of the employee approval workflow.
+	repository.requireCloudApproval = false
 	if err := repository.Prepare(t.Context(), migrations); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +68,10 @@ func exerciseTraceparentCommandAndConsumerContract(t *testing.T, repository *SQL
 	nodeID := domain.NodeID("tp-node-" + suffix)
 	runtimeID := domain.RuntimeID("tp-runtime-" + suffix)
 	ownerKey := domain.OwnerKey("tp-owner-" + suffix)
+	if repository.ProjectNodes == nil {
+		repository.ProjectNodes = map[string]map[string]string{}
+	}
+	repository.ProjectNodes[tenantID] = map[string]string{string(nodeID): string(nodeID)}
 
 	// Register node for remote command delivery.
 	pub, _, err := ed25519.GenerateKey(nil)
@@ -196,6 +202,7 @@ func exerciseTraceparentCommandAndConsumerContract(t *testing.T, repository *SQL
 	untracedCtx := requestcontext.WithRequestID(t.Context(), spoofedRequestID)
 	owner2 := domain.Owner{TenantID: tenantID, UserID: "user-untraced-" + suffix, ExecutionProfile: "standard"}
 	nodeID2 := domain.NodeID("tp-node-untraced-" + suffix)
+	repository.ProjectNodes[tenantID][string(nodeID2)] = string(nodeID2)
 	spec2 := monitoringRemoteSpec(tenantID, "tp-runtime-untraced-"+suffix, "tp-owner-untraced-"+suffix, string(nodeID2))
 	if _, err := repository.Reserve(untracedCtx, owner2, spec2); err != nil {
 		t.Fatal(err)
@@ -309,7 +316,7 @@ func (a *traceCapturingAuthority) IntrospectRuntimePrincipal(context.Context, st
 func (a *traceCapturingAuthority) IssueRuntimeBootstrap(ctx context.Context, _ domain.Owner, _ domain.RuntimeSpec, now time.Time) (domain.RuntimeIdentityBootstrap, error) {
 	a.capturedTraceparents = append(a.capturedTraceparents, domain.TraceparentFromContext(ctx))
 	return domain.RuntimeIdentityBootstrap{
-		IdentityEndpoint: "https://identity.example.com",
+		IdentityEndpoint: "https://identity.example.com/praxis/public/runtime-principals/exchange",
 		BootstrapID:      "boot-1",
 		BootstrapSecret:  "secret-1",
 		Audience:         domain.RuntimePrincipalAudience,
@@ -327,7 +334,7 @@ func (noopConnectionPublisher) ReplaceNodeConnections(domain.NodeID, []handlers.
 
 type noopRelayCommands struct{}
 
-func (noopRelayCommands) RelayCommands(domain.NodeID, time.Time) ([]domain.NodeCommand, error) {
+func (noopRelayCommands) RelayCommands(context.Context, domain.NodeRegistration, []domain.RuntimeConnection, time.Time) ([]domain.NodeCommand, error) {
 	return nil, nil
 }
 

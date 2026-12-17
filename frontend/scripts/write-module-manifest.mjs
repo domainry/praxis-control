@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(root, "../backend/internal/httpapi/frontendmodule/assets");
-const entry = "praxis-control-module.v0.5.12.js";
+const entry = "praxis-control-module.v0.5.29.js";
 const bytes = await readFile(resolve(output, entry));
 const source = bytes.toString("utf8");
 for (const forbidden of ["process.env.NODE_ENV", "sourceMappingURL=", "BEGIN PRIVATE KEY", "Authorization: Bearer", "@layer base{", ":root,:host{", "*,:after,:before,::backdrop", "button,input,select,optgroup,textarea", ".visible{", ".fixed{", ".container{", ".table{"]) {
@@ -19,8 +19,8 @@ for (const file of await sourceFiles(resolve(root, "src"))) {
 }
 const digestBytes = createHash("sha256").update(bytes).digest();
 const descriptor = {
-  schema: "praxis-console-source-module-v1", module_key: "praxis-control", owner_service: "praxis-control", version: "0.5.12",
-  shell_contract_version: "praxis-console-shell-v1", frontend_entry: `/praxis/modules/praxis-control/0.5.12/${entry}`,
+  schema: "praxis-console-source-module-v1", module_key: "praxis-control", owner_service: "praxis-control", version: "0.5.29",
+  shell_contract_version: "praxis-console-shell-v1", frontend_entry: `/praxis/modules/praxis-control/0.5.29/${entry}`,
   content_digest_sha256: digestBytes.toString("hex"), integrity: `sha256-${digestBytes.toString("base64")}`,
   routes: [
     { path: "/code/resources", export: "mountPraxisControlResourcesModule", required_capabilities: ["code.control_resources.read"] },
@@ -38,7 +38,7 @@ const descriptor = {
     { group: "development", key: "control-sessions", route: "/code/sessions", icon: "search", labels: { "en-US": "Sessions", "zh-CN": "会话", "ja-JP": "セッション" }, required_capabilities: ["code.sessions.read"] },
     { group: "security", key: "tool-policy", route: "/code/tool-policy", icon: "shield-check", labels: { "en-US": "Tool policy", "zh-CN": "工具审批规则", "ja-JP": "ツールポリシー" }, required_capabilities: ["code.tool_policy.read"] },
   ],
-  api_bindings: [{ audience: "praxis-control", path_prefixes: ["/api/control-management/v1/"], methods: ["GET", "POST"], browser_session_path: "/api/code/v1/auth" }],
+  api_bindings: [{ audience: "praxis-control", path_prefixes: ["/api/control-management/v1/", "/api/code/v1/workspaces/"], methods: ["GET", "POST"], browser_session_path: "/api/code/v1/auth" }],
   locales: ["en-US", "zh-CN", "ja-JP"], minimum_console_version: "0.1.0",
 };
 await writeFile(resolve(output, "module.json"), `${JSON.stringify(descriptor, null, 2)}\n`, { mode: 0o644 });

@@ -172,7 +172,7 @@ func (value RepositoryResolution) MatchesTenantScope() bool {
 func (value RepositoryResolution) MatchesRequestedBinding() bool {
 	return value.Binding.RepositoryBindingID == value.Request.RepositoryBindingID &&
 		value.Binding.Revision == value.Request.BindingRevision &&
-		value.Binding.ConnectionID == value.Connection.ConnectionID
+		value.Binding.MatchesCredentials(value.Connection)
 }
 
 func (value RepositoryResolution) SupportsRequestedOperation() bool {
@@ -239,6 +239,8 @@ func (value CreateGitConnectionRequest) HasValidMutationEnvelope() bool {
 }
 
 type CreateRepositoryBindingRequest struct {
+	CredentialGrantID   string
+	BindingRevision     string
 	Principal           RepositoryManagementPrincipal
 	RepositoryBindingID string
 	ConnectionID        string
@@ -278,9 +280,10 @@ func (value RepositoryMutation) Validate() error {
 }
 
 type RuntimeReconciliation struct {
-	Owner Owner
-	Spec  RuntimeSpec
-	State RuntimeState
+	Retiring bool
+	Owner    Owner
+	Spec     RuntimeSpec
+	State    RuntimeState
 }
 
 func (value RuntimeReconciliation) HasValidComponents() bool {
@@ -481,6 +484,7 @@ func (value ManagedToolPolicyMutation) Validate(policy ToolPolicy) error {
 }
 
 type RuntimeConnection struct {
+	RuntimeKeyThumbprint   string
 	Driver                 DriverKind
 	TenantID               string
 	UserID                 string

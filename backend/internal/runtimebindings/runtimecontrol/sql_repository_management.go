@@ -25,21 +25,48 @@ func (repository *SQLRepository) RepositoryBinding(
 	tenantID string,
 	bindingID string,
 ) (domain.RepositoryBinding, error) {
+	binding, _, err := repository.StackBinding(ctx, tenantID, bindingID)
+	return binding, err
+}
+
+func (repository *SQLRepository) WorkspaceBindingForUser(ctx context.Context, tenantID, userID, bindingID string) (domain.RepositoryBinding, error) {
+	binding, _, err := repository.StackBindingForUser(ctx, tenantID, userID, bindingID)
+	return binding, err
+}
+func (repository *SQLRepository) StackBindingForUser(ctx context.Context, tenantID, userID, bindingID string) (domain.RepositoryBinding, domain.GitProviderConnection, error) {
+	binding, connection, err := repository.StackBinding(ctx, tenantID, bindingID)
+	if err != nil {
+		return domain.RepositoryBinding{}, domain.GitProviderConnection{}, err
+	}
+	if err := repository.checkProjectAccess(ctx, tenantID, userID, binding, connection.UpstreamOrigin, "fetch"); err != nil {
+		return domain.RepositoryBinding{}, domain.GitProviderConnection{}, err
+	}
+	if repository.AuthorizeGit != nil && repository.AuthorizeGit(ctx, tenantID, userID, connection.UpstreamOrigin, binding.RepositoryPath, "fetch") != nil {
+		return domain.RepositoryBinding{}, domain.GitProviderConnection{}, domain.ErrProjectDenied
+	}
+	return binding, connection, nil
+}
+
+func (repository *SQLRepository) StackBinding(
+	ctx context.Context,
+	tenantID string,
+	bindingID string,
+) (domain.RepositoryBinding, domain.GitProviderConnection, error) {
 	if repository == nil || ctx == nil || !handlers.ValidTenantID(tenantID) || !handlers.ValidScopeIdentifier(bindingID) {
-		return domain.RepositoryBinding{}, domain.ErrInvalid
+		return domain.RepositoryBinding{}, domain.GitProviderConnection{}, domain.ErrInvalid
 	}
 	binding, err := repository.loadRepositoryBinding(ctx, repository.database, tenantID, bindingID)
 	if err != nil {
-		return domain.RepositoryBinding{}, err
+		return domain.RepositoryBinding{}, domain.GitProviderConnection{}, err
 	}
 	connection, err := repository.loadGitProviderConnection(ctx, repository.database, tenantID, binding.ConnectionID)
 	if err != nil {
-		return domain.RepositoryBinding{}, err
+		return domain.RepositoryBinding{}, domain.GitProviderConnection{}, err
 	}
 	if !binding.Active || !connection.Active {
-		return domain.RepositoryBinding{}, domain.ErrConflict
+		return domain.RepositoryBinding{}, domain.GitProviderConnection{}, domain.ErrConflict
 	}
-	return binding, nil
+	return binding, connection, nil
 }
 
 func (repository *SQLRepository) CreateGitProviderConnection(
@@ -65,10 +92,10 @@ func (repository *SQLRepository) CreateGitProviderConnection(
 		existing, loadErr := repository.loadGitProviderConnection(ctx, transaction, value.TenantID, value.ConnectionID)
 		return existing, true, loadErr
 	}
-	statement, arguments, err := query.NewInsertBuilder(repository.renderer, gitConnectionTable).Columns(
+	statement, arguments, err := query.NewInsertBuilder(repository.renderer, gitConnectionTable).Columns("deleted",
 		"tenant_id", "connection_id", "provider", "upstream_origin", "credential_secret_id", "credential_grant_id",
 		"revision", "active", "created_at_ms", "updated_at_ms",
-	).Values(
+	).Values(false,
 		value.TenantID, value.ConnectionID, string(value.Provider), value.UpstreamOrigin, value.CredentialSecretID,
 		value.CredentialGrantID, value.Revision, value.Active, mutation.OccurredAt.UnixMilli(), mutation.OccurredAt.UnixMilli(),
 	).Build()
@@ -120,11 +147,15 @@ func (repository *SQLRepository) CreateRepositoryBinding(
 		}
 		return domain.RepositoryBinding{}, false, err
 	}
+	if !value.MatchesCredentials(connection) {
+		return domain.RepositoryBinding{}, false, domain.ErrInvalid
+	}
 	statement, arguments, err := query.NewInsertBuilder(repository.renderer, repositoryBindingTable).Columns(
+		"credential_grant_id",
 		"tenant_id", "repository_binding_id", "connection_id", "repository_path", "default_branch", "access",
 		"revision", "active", "created_at_ms", "updated_at_ms",
 	).Values(
-		value.TenantID, value.RepositoryBindingID, value.ConnectionID, value.RepositoryPath, value.DefaultBranch,
+		value.CredentialGrantID, value.TenantID, value.RepositoryBindingID, value.ConnectionID, value.RepositoryPath, value.DefaultBranch,
 		string(value.Access), value.Revision, value.Active, mutation.OccurredAt.UnixMilli(), mutation.OccurredAt.UnixMilli(),
 	).Build()
 	if err != nil {
@@ -213,7 +244,7 @@ func (repository *SQLRepository) loadGitProviderConnection(
 ) (domain.GitProviderConnection, error) {
 	statement, arguments, err := query.NewSelectBuilder(repository.renderer, gitConnectionTable).Columns(
 		"tenant_id", "connection_id", "provider", "upstream_origin", "credential_secret_id", "credential_grant_id", "revision", "active",
-	).Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("connection_id", connectionID))).Build()
+	).Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("connection_id", connectionID), query.Equal("deleted", false))).Build()
 	if err != nil {
 		return domain.GitProviderConnection{}, err
 	}
@@ -243,6 +274,7 @@ func (repository *SQLRepository) loadRepositoryBinding(
 	bindingID string,
 ) (domain.RepositoryBinding, error) {
 	statement, arguments, err := query.NewSelectBuilder(repository.renderer, repositoryBindingTable).Columns(
+		"credential_grant_id",
 		"tenant_id", "repository_binding_id", "connection_id", "repository_path", "default_branch", "access", "revision", "active",
 	).Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("repository_binding_id", bindingID))).Build()
 	if err != nil {
@@ -251,7 +283,7 @@ func (repository *SQLRepository) loadRepositoryBinding(
 	var value domain.RepositoryBinding
 	var access string
 	err = database.QueryRowContext(ctx, statement, arguments...).Scan(
-		&value.TenantID, &value.RepositoryBindingID, &value.ConnectionID, &value.RepositoryPath, &value.DefaultBranch,
+		&value.CredentialGrantID, &value.TenantID, &value.RepositoryBindingID, &value.ConnectionID, &value.RepositoryPath, &value.DefaultBranch,
 		&access, &value.Revision, &value.Active,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -269,3 +301,17 @@ func (repository *SQLRepository) loadRepositoryBinding(
 
 var _ handlers.CreateGitConnectionCapabilities = (*SQLRepository)(nil)
 var _ handlers.CreateRepositoryBindingCapabilities = (*SQLRepository)(nil)
+
+func (repository *SQLRepository) DiscoveryConnection(ctx context.Context, tenantID, connectionID, revision string) (domain.GitProviderConnection, error) {
+	if !handlers.ValidTenantID(tenantID) || !handlers.ValidScopeIdentifier(connectionID) {
+		return domain.GitProviderConnection{}, domain.ErrInvalid
+	}
+	connection, err := repository.loadGitProviderConnection(ctx, repository.database, tenantID, connectionID)
+	if err != nil {
+		return domain.GitProviderConnection{}, err
+	}
+	if !connection.Active || connection.Revision != revision {
+		return domain.GitProviderConnection{}, domain.ErrConflict
+	}
+	return connection, nil
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -16,13 +17,15 @@ import (
 )
 
 const (
-	CodeBasePath              = "/api/code/v1"
-	PermissionWorkspaceRead   = "code.workspaces.read"
-	PermissionWorkspaceManage = "code.workspaces.manage"
-	maximumWorkspaceBodyBytes = 64 << 10
+	CodeBasePath               = "/api/code/v1"
+	PermissionWorkspaceRead    = "code.workspaces.read"
+	PermissionWorkspaceManage  = "code.workspaces.manage"
+	PermissionWorkspaceExecute = "code.runtime.execute"
+	maximumWorkspaceBodyBytes  = 64 << 10
 )
 
 type WorkspaceOperations struct {
+	Plugins       PluginOperation
 	Configuration func() protocol.ControlConfiguration
 	Nodes         func(context.Context, string, string) (protocol.NodeList, error)
 	Execute       func(context.Context, string, string, protocol.WorkspaceCommand, time.Time) (protocol.WorkspaceCommandResult, error)
@@ -36,12 +39,16 @@ func (operations WorkspaceOperations) validate() error {
 }
 
 type workspaceHandler struct {
-	mux            *http.ServeMux
-	authentication *identityhttp.Middleware
-	operations     WorkspaceOperations
-	allowedOrigins map[string]struct{}
-	development    bool
-	clock          Clock
+	mux             *http.ServeMux
+	authentication  *identityhttp.Middleware
+	operations      WorkspaceOperations
+	personalDevices *domain.PersonalDeviceGrantStore
+	deviceHandoffs  *domain.DeviceSessionHandoffManager
+	delegatedJobs   *domain.DelegatedJobStore
+	poolLifecycle   *poolLifecycleState
+	allowedOrigins  map[string]struct{}
+	development     bool
+	clock           Clock
 }
 
 func NewWorkspaceHandler(config Config, authenticator identitysdk.PrincipalAuthenticator, operations WorkspaceOperations) (http.Handler, error) {
@@ -60,13 +67,47 @@ func NewWorkspaceHandler(config Config, authenticator identitysdk.PrincipalAuthe
 	if clock == nil {
 		clock = systemClock{}
 	}
+	grants := domain.NewPersonalDeviceGrantStore()
+	jobStore := domain.NewDelegatedJobStore(domain.DelegationLimits{})
+	if stateFile := strings.TrimSpace(os.Getenv("PRAXIS_CONTROL_DELEGATED_JOBS_STATE_FILE")); stateFile != "" {
+		_ = jobStore.SetPersistencePath(stateFile)
+	}
 	handler := &workspaceHandler{
 		mux: http.NewServeMux(), authentication: authentication, operations: operations,
+		personalDevices: grants, deviceHandoffs: domain.NewDeviceSessionHandoffManager(grants),
+		delegatedJobs:  jobStore,
+		poolLifecycle:  newPoolLifecycleState(),
 		allowedOrigins: origins, development: config.Development, clock: clock,
 	}
 	handler.register(http.MethodGet+" "+CodeBasePath+"/config", PermissionWorkspaceRead, http.HandlerFunc(handler.configuration))
 	handler.register(http.MethodGet+" "+CodeBasePath+"/nodes", PermissionWorkspaceRead, http.HandlerFunc(handler.nodes))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/workspaces/plugins", PermissionWorkspaceRead, http.HandlerFunc(handler.plugins))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/workspaces/command", "", http.HandlerFunc(handler.command))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/grants", PermissionWorkspaceRead, http.HandlerFunc(handler.issuePersonalDeviceGrant))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/grants/verify", PermissionWorkspaceRead, http.HandlerFunc(handler.verifyPersonalDeviceGrant))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/grants/revoke", PermissionWorkspaceRead, http.HandlerFunc(handler.revokePersonalDeviceGrant))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/sessions/attach", PermissionWorkspaceRead, http.HandlerFunc(handler.attachPersonalDeviceSession))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/execution-placement", PermissionWorkspaceRead, http.HandlerFunc(handler.executionPlacement))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/delegated-jobs", PermissionWorkspaceRead, http.HandlerFunc(handler.listDelegatedJobs))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs", PermissionWorkspaceExecute, http.HandlerFunc(handler.createDelegatedJob))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/poll", PermissionWorkspaceExecute, http.HandlerFunc(handler.pollDelegatedJob))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/delegated-jobs/{id}", PermissionWorkspaceRead, http.HandlerFunc(handler.getDelegatedJob))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/delegated-jobs/{id}/events/{afterSeq}", PermissionWorkspaceRead, http.HandlerFunc(handler.listDelegatedJobEvents))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/{id}/approval-request", PermissionWorkspaceExecute, http.HandlerFunc(handler.requestDelegatedJobApproval))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/{id}/approve", PermissionWorkspaceRead, http.HandlerFunc(handler.approveDelegatedJob))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/{id}/complete", PermissionWorkspaceExecute, http.HandlerFunc(handler.completeDelegatedJob))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/{id}/fail", PermissionWorkspaceExecute, http.HandlerFunc(handler.failDelegatedJob))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/{id}/cancel", PermissionWorkspaceRead, http.HandlerFunc(handler.cancelDelegatedJob))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/{id}/artifacts/{artifactId}/grant", PermissionWorkspaceRead, http.HandlerFunc(handler.grantDelegatedJobArtifact))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/delegated-jobs/{id}/artifacts/{artifactId}", PermissionWorkspaceRead, http.HandlerFunc(handler.readDelegatedJobArtifact))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/upgrades/begin", PermissionWorkspaceManage, http.HandlerFunc(handler.beginPoolUpgrade))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/upgrades/{runtimeId}/compensate", PermissionWorkspaceManage, http.HandlerFunc(handler.compensatePoolUpgrade))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/upgrades/expire", PermissionWorkspaceManage, http.HandlerFunc(handler.expirePoolUpgrades))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/cleanup/policy", PermissionWorkspaceManage, http.HandlerFunc(handler.upsertPoolCleanupPolicy))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/cleanup/runs", PermissionWorkspaceManage, http.HandlerFunc(handler.recordPoolCleanupRun))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/alerts/evaluate", PermissionWorkspaceManage, http.HandlerFunc(handler.evaluatePoolAlert))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/migrations/execute", PermissionWorkspaceManage, http.HandlerFunc(handler.executePoolMigration))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/ssh-onboarding", PermissionWorkspaceManage, http.HandlerFunc(handler.runSSHOnboardingAttempt))
 	handler.mux.HandleFunc("/", func(response http.ResponseWriter, _ *http.Request) {
 		writeError(response, http.StatusNotFound, "not_found")
 	})
@@ -284,6 +325,8 @@ func workspacePreflightHeaders(values []string, method string) ([]string, bool) 
 
 func writeWorkspaceCommandError(response http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, domain.ErrProjectDenied):
+		writeError(response, 403, "cloud_approval_required")
 	case errors.Is(err, domain.ErrInvalid):
 		writeError(response, http.StatusBadRequest, "invalid_request")
 	case errors.Is(err, domain.ErrNotFound):

@@ -70,10 +70,14 @@ func CreateRepositoryBindingResource(
 	if err != nil {
 		return domain.RepositoryBinding{}, false, domain.ErrInvalid
 	}
+	value.CredentialGrantID = input.CredentialGrantID
+	if value.Validate() != nil || (input.CredentialGrantID != "" && input.BindingRevision != value.Revision) {
+		return domain.RepositoryBinding{}, false, domain.ErrInvalid
+	}
 	mutation := RepositoryMutation{
 		TenantID: input.Principal.TenantID, UserID: input.Principal.UserID, AuthorizationRevision: input.Principal.AuthorizationRevision,
 		IdempotencyKey: input.IdempotencyKey, RequestDigest: repositoryManagementDigest(
-			"repository_binding.create", value.RepositoryBindingID, value.ConnectionID, value.RepositoryPath,
+			"repository_binding.create", value.CredentialGrantID, value.RepositoryBindingID, value.ConnectionID, value.RepositoryPath,
 			value.DefaultBranch, string(value.Access), strconv.FormatBool(value.Active),
 		),
 		EventID: input.EventID, Operation: "repository_binding.created", ResourceID: value.RepositoryBindingID,

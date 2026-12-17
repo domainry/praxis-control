@@ -118,12 +118,17 @@ func (handler *repositoryResolutionHandler) ServeHTTP(response http.ResponseWrit
 		writeWorkspaceResolutionError(response, http.StatusForbidden, "repository_unavailable")
 		return
 	}
+	// A public checkout does not carry a credential connection scope.
+	if resolved.Connection.Provider == domain.GitProviderPublic {
+		resolved.Connection.ConnectionID = ""
+		resolved.Connection.Revision = ""
+	}
 	writeWorkspaceResolutionJSON(response, http.StatusOK, repositoryResolutionResponse{
 		TenantID: resolved.Request.TenantID, UserID: resolved.Request.UserID, RuntimeID: string(resolved.Request.RuntimeID),
 		WorkspaceID: string(resolved.Request.WorkspaceID), RepositoryBindingID: resolved.Binding.RepositoryBindingID,
 		BindingRevision: resolved.Binding.Revision, Access: string(resolved.Binding.Access), Provider: string(resolved.Connection.Provider),
 		UpstreamOrigin: resolved.Connection.UpstreamOrigin, RepositoryPath: resolved.Binding.RepositoryPath,
 		ConnectionID: resolved.Connection.ConnectionID, ConnectionRevision: resolved.Connection.Revision,
-		CredentialSecretID: resolved.Connection.CredentialSecretID, CredentialGrantID: resolved.Connection.CredentialGrantID,
+		CredentialSecretID: resolved.Connection.CredentialSecretID, CredentialGrantID: resolved.Binding.CredentialGrantID,
 	})
 }

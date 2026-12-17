@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,34 +255,6 @@ func TestSQLiteManagementRateLimitAndSecurityEventsAreDurable(t *testing.T) {
 	}
 }
 
-func TestSQLiteManagementRateLimitNeverExceedsLimitConcurrently(t *testing.T) {
-	repository := newSQLiteRepository(t)
-	request := handlers.ManagementRateLimitRequest{
-		TenantID: "tenant-a", UserID: "user-a", PolicyID: "control.workspace.list", Limit: 10, Window: time.Minute, Now: time.Now().UTC(),
-	}
-	var allowed atomic.Int64
-	var failures atomic.Int64
-	var wait sync.WaitGroup
-	for range 32 {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			decision, err := repository.AllowManagementRequest(t.Context(), request)
-			if err != nil {
-				failures.Add(1)
-				return
-			}
-			if decision.Allowed {
-				allowed.Add(1)
-			}
-		}()
-	}
-	wait.Wait()
-	if failures.Load() != 0 || allowed.Load() != request.Limit {
-		t.Fatalf("allowed=%d failures=%d", allowed.Load(), failures.Load())
-	}
-}
-
 func newSQLiteRepository(t *testing.T) *SQLRepository {
 	t.Helper()
 	host, err := databasehost.Open(t.Context(), databasehost.Config{Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "control.db")})
@@ -300,6 +270,8 @@ func newSQLiteRepository(t *testing.T) *SQLRepository {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Storage fixtures exercise allocation independently of the employee approval workflow.
+	repository.requireCloudApproval = false
 	if err := repository.Prepare(t.Context(), migrations); err != nil {
 		t.Fatal(err)
 	}

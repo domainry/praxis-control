@@ -19,7 +19,7 @@ func (repository *SQLRepository) Reserve(ctx context.Context, owner domain.Owner
 	}
 	const maxAttempts = 5
 	for attempt := 1; ; attempt++ {
-		spec, err := repository.reserve(ctx, owner, proposed)
+		spec, err := repository.reserve(ctx, owner, proposed, "")
 		kind := repository.profile.ClassifyError(err)
 		if attempt == maxAttempts || ctx.Err() != nil || (kind != ormdriver.ErrorSerialization && kind != ormdriver.ErrorDeadlock) {
 			return spec, err
@@ -27,7 +27,7 @@ func (repository *SQLRepository) Reserve(ctx context.Context, owner domain.Owner
 	}
 }
 
-func (repository *SQLRepository) reserve(ctx context.Context, owner domain.Owner, proposed domain.RuntimeSpec) (result domain.RuntimeSpec, returnedErr error) {
+func (repository *SQLRepository) reserve(ctx context.Context, owner domain.Owner, proposed domain.RuntimeSpec, grantID string) (result domain.RuntimeSpec, returnedErr error) {
 	transaction, err := repository.profile.BeginWrite(ctx, repository.database)
 	if err != nil {
 		return domain.RuntimeSpec{}, err
@@ -38,6 +38,9 @@ func (repository *SQLRepository) reserve(ctx context.Context, owner domain.Owner
 		}
 	}()
 
+	if err = ensureSpace(ctx, transaction, repository.renderer, owner.TenantID, "user_id", owner.UserID); err != nil {
+		return domain.RuntimeSpec{}, err
+	}
 	statement, arguments, err := buildOwnerQuery(repository.renderer, owner)
 	if err != nil {
 		return domain.RuntimeSpec{}, err
@@ -71,9 +74,19 @@ func (repository *SQLRepository) reserve(ctx context.Context, owner domain.Owner
 	}
 	existing, existingState, scanErr := scanRuntime(transaction.QueryRowContext(ctx, statement, arguments...))
 	if errors.Is(scanErr, sql.ErrNoRows) {
+		if repository.requireCloudApproval {
+			if err := repository.consumeCloud(ctx, transaction, owner, proposed, now, grantID); err != nil {
+				return domain.RuntimeSpec{}, err
+			}
+		}
 		proposed.OwnerKey = domain.OwnerKey(ownerKey)
 		if err := insertRuntime(ctx, transaction, repository.renderer, proposed, now); err != nil {
 			return domain.RuntimeSpec{}, err
+		}
+		if grantID != "" {
+			if err := repository.createCloudHome(ctx, transaction, owner, proposed, grantID, time.UnixMilli(now).UTC()); err != nil {
+				return domain.RuntimeSpec{}, err
+			}
 		}
 		if proposed.Driver == domain.DriverRemoteDocker {
 			if err := enqueueRuntimeProvision(ctx, transaction, repository.renderer, proposed, now); err != nil {
@@ -87,6 +100,12 @@ func (repository *SQLRepository) reserve(ctx context.Context, owner domain.Owner
 	}
 	if scanErr != nil {
 		return domain.RuntimeSpec{}, scanErr
+	}
+	if grantID != "" {
+		return domain.RuntimeSpec{}, domain.ErrProjectConflict
+	}
+	if existingState == domain.StateStopping {
+		return domain.RuntimeSpec{}, domain.ErrConflict
 	}
 	proposed.OwnerKey, proposed.RuntimeID, proposed.FencingRevision = existing.OwnerKey, existing.RuntimeID, existing.FencingRevision
 	existingDigest, err := existing.Digest()
@@ -108,11 +127,14 @@ func (repository *SQLRepository) reserve(ctx context.Context, owner domain.Owner
 		}
 		return existing, nil
 	}
+	if repository.requireCloudApproval && (existing.Resources != proposed.Resources || existing.NodeID != proposed.NodeID || existing.Driver != proposed.Driver || existing.Image != proposed.Image) {
+		return domain.RuntimeSpec{}, domain.ErrProjectDenied
+	}
 	if existing.FencingRevision == math.MaxUint64 {
 		return domain.RuntimeSpec{}, errors.New("runtime fencing revision exhausted")
 	}
 	proposed.FencingRevision = existing.FencingRevision + 1
-	if err := updateRuntimeSpec(ctx, transaction, repository.renderer, proposed, existing.FencingRevision, now); err != nil {
+	if err := updateRuntimeSpec(ctx, transaction, repository.renderer, proposed, existing.FencingRevision, now, existingState); err != nil {
 		return domain.RuntimeSpec{}, err
 	}
 	if proposed.Driver == domain.DriverRemoteDocker {
@@ -250,7 +272,7 @@ func insertRuntime(ctx context.Context, executor interface {
 
 func updateRuntimeSpec(ctx context.Context, executor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, renderer query.Renderer, value domain.RuntimeSpec, expectedFencing uint64, now int64) error {
+}, renderer query.Renderer, value domain.RuntimeSpec, expectedFencing uint64, now int64, expectedState domain.RuntimeState) error {
 	digest, err := value.Digest()
 	if err != nil {
 		return err
@@ -263,7 +285,7 @@ func updateRuntimeSpec(ctx context.Context, executor interface {
 		Set("fencing_revision", int64(value.FencingRevision)).Set("spec_digest", digest).Set("state", string(domain.StateProvisioning)).Set("endpoint", "").Set("observed_at_ms", int64(0)).Set("updated_at_ms", now).
 		Where(query.And(
 			query.Equal("tenant_id", value.TenantID), query.Equal("runtime_id", string(value.RuntimeID)), query.Equal("owner_key", string(value.OwnerKey)),
-			query.Equal("fencing_revision", int64(expectedFencing)),
+			query.Equal("fencing_revision", int64(expectedFencing)), query.Equal("state", string(expectedState)),
 		)).Build()
 	if err != nil {
 		return err

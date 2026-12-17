@@ -315,7 +315,7 @@ export async function listSessionLocator(host: PraxisControlHost, query: Session
   return parseSessionLocatorPage(await responseJSON(response));
 }
 
-export async function createGitConnection(host: PraxisControlHost, input: CreateGitConnectionInput, idempotencyKey: string, signal?: AbortSignal): Promise<void> {
+export async function createGitConnection(host: PraxisControlHost, input: CreateGitConnectionInput, idempotencyKey: string, signal?: AbortSignal): Promise<string> {
   const normalized = normalizeGitConnection(input);
   const response = await host.request({
     audience: controlAudience,
@@ -329,11 +329,30 @@ export async function createGitConnection(host: PraxisControlHost, input: Create
       }),
     },
   });
-  parseCreatedGitConnection(await responseJSON(response));
+  return parseCreatedGitConnection(await responseJSON(response));
 }
 
-export async function createRepositoryBinding(host: PraxisControlHost, input: CreateRepositoryBindingInput, idempotencyKey: string, signal?: AbortSignal): Promise<void> {
+// Mirrors Control repositoryRevision. The server independently recomputes and checks the binding digest.
+export async function repositoryRevision(...parts: string[]): Promise<string> {
+  const bytes = new TextEncoder().encode(parts.join("\0") + "\0");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return "sha256:" + Array.from(digest, value => value.toString(16).padStart(2, "0")).join("");
+}
+
+export async function createRepositoryBinding(host: PraxisControlHost, input: CreateRepositoryBindingInput, idempotencyKey: string, signal?: AbortSignal,
+  credentials?: {secretId: string; connectionRevision: string}): Promise<void> {
   const normalized = normalizeRepositoryBinding(input);
+  let grant;
+  if (credentials) {
+    if (!host.issueRouteGrant) throw new ApiFailure(403, "forbidden");
+    const revision = await repositoryRevision(normalized.connectionId, normalized.repositoryPath, normalized.defaultBranch, normalized.access);
+    const id = await host.issueRouteGrant({
+      secretId: credentials.secretId, connectionKey: normalized.connectionId, connectionRevision: credentials.connectionRevision,
+      routeKey: normalized.repositoryBindingId, routeRevision: revision, requestId: "grant-" + idempotencyKey,
+    });
+    if (!validIdentifier(id)) invalidResponse();
+    grant = {credential_grant_id: id, binding_revision: revision};
+  }
   const response = await host.request({
     audience: controlAudience,
     path: `${basePath}/repository-bindings`,
@@ -341,7 +360,7 @@ export async function createRepositoryBinding(host: PraxisControlHost, input: Cr
       method: "POST", signal,
       headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({
-        repository_binding_id: normalized.repositoryBindingId, connection_id: normalized.connectionId,
+        ...grant, repository_binding_id: normalized.repositoryBindingId, connection_id: normalized.connectionId,
         repository_path: normalized.repositoryPath, default_branch: normalized.defaultBranch, access: normalized.access, active: normalized.active,
       }),
     },
@@ -648,11 +667,12 @@ function parseSessionLocator(value: unknown): SessionLocatorItem {
   } as SessionLocatorItem;
 }
 
-function parseCreatedGitConnection(value: unknown): void {
+function parseCreatedGitConnection(value: unknown): string {
   const keys = ["connection_id", "provider", "upstream_origin", "credential_configured", "revision", "active"];
   if (!isRecord(value) || !exactKeys(value, keys) || !validIdentifier(value.connection_id) || !gitProviders.has(value.provider as GitProvider) ||
       !validHTTPSOrigin(value.upstream_origin) || typeof value.credential_configured !== "boolean" || !validDigest(value.revision) || typeof value.active !== "boolean" ||
       value.credential_configured === (value.provider === "public")) invalidResponse();
+  return value.revision;
 }
 
 function parseCreatedRepositoryBinding(value: unknown): void {
@@ -772,10 +792,10 @@ function normalizeEnvironment(input: CreateEnvironmentInput): CreateEnvironmentI
   return value;
 }
 
-async function responseJSON(response: Response): Promise<unknown> {
+async function responseJSON(response: Response, limit=256*1024): Promise<unknown> {
   if (!response.ok) throw await failureFrom(response);
   if (response.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") invalidResponse();
-  const text = await readLimitedText(response, 256 * 1024);
+  const text = await readLimitedText(response, limit);
   try { return JSON.parse(text) as unknown; } catch { invalidResponse(); }
 }
 
@@ -805,7 +825,7 @@ function validOptionalText(value: unknown, maximum: number): value is string { r
 function validPlainText(value: unknown, maximum: number): value is string { return validText(value, maximum) && !/[<>]/.test(value); }
 function validOptionalPlainText(value: unknown, maximum: number): value is string { return value === "" || validPlainText(value, maximum); }
 function validRepositoryPath(value: unknown): value is string { return typeof value === "string" && value.length > 0 && value.length <= 512 && /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(value) && !value.split("/").includes(".."); }
-function validHTTPSOrigin(value: unknown): value is string {
+export function validHTTPSOrigin(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 1024 || !/^https:\/\/[^/?#]+$/.test(value)) return false;
   try { const parsed = new URL(value); return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" && parsed.pathname === "/" && parsed.search === "" && parsed.hash === ""; } catch { return false; }
 }
@@ -818,3 +838,215 @@ function isRecord(value: unknown): value is Record<string, unknown> { return typ
 function exactKeys(value: Record<string, unknown>, expected: string[]): boolean { const actual = Object.keys(value).sort(); const sorted = [...expected].sort(); return actual.length === sorted.length && actual.every((key, index) => key === sorted[index]); }
 function exactOptionalKeys(value: Record<string, unknown>, required: string[], optional: string[]): boolean { const keys = Object.keys(value); return required.every((key) => keys.includes(key)) && keys.every((key) => required.includes(key) || optional.includes(key)); }
 function invalidResponse(): never { throw new ApiFailure(502, "invalid_response"); }
+
+export interface GitImpact {
+  revision:string;
+  fingerprint:string;
+  active:boolean;
+  updated_at_ms:number;
+  bindings:Array<{id:string;path:string;revision:string}>;
+  environments:Array<{id:string;name:string}>;
+}
+
+export type GitAction = "edit" | "delete" | "enable" | "disable";
+
+export async function gitImpact(host:PraxisControlHost, connection:GitConnectionItem,signal:AbortSignal):Promise<GitImpact>{
+  const data = await responseJSON(await request(host, "/git-connections/impact?connection_id="+encodeURIComponent(connection.connectionId),signal),4*1024*1024);
+  if (!isRecord(data) || !validDigest(data.fingerprint) || !validDigest(data.revision) ||
+      typeof data.active!=="boolean" || !positiveInteger(data.updated_at_ms) ||
+      !Array.isArray(data.bindings) || !Array.isArray(data.environments) ||
+      data.bindings.some(b=>!isRecord(b)||!validIdentifier(b.id)||!validRepositoryPath(b.path)||!validDigest(b.revision)) ||
+      data.environments.some(e=>!isRecord(e)||!validIdentifier(e.id)||!validOptionalPlainText(e.name,128))) invalidResponse();
+  if (data.active!==connection.active || data.revision!==connection.revision || data.updated_at_ms!==connection.updatedAtMilliseconds) throw new ApiFailure(409,"conflict");
+  return data as unknown as GitImpact;
+}
+
+export interface GitEdit {
+  upstream_origin:string;
+  credential_secret_id?:string;
+  credential_grant_id?:string;
+  grants?:Array<{id:string; grant_id:string}>;
+}
+
+export async function changeGitConnection(host:PraxisControlHost,id:string,action:GitAction,impact:GitImpact,key:string,edit?:GitEdit){
+  const data=await responseJSON(await host.request({
+    audience:controlAudience,path:basePath+"/git-connections/change",
+    init:{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","Idempotency-Key":key},
+      body:JSON.stringify({connection_id:id,action,fingerprint:impact.fingerprint,...edit})},
+  }));
+  if (!isRecord(data) || data.connection_id!==id || data.action!==action) invalidResponse();
+}
+
+export async function githubInventory(host: PraxisControlHost, signal: AbortSignal, id?: number) {
+  const data=await responseJSON(await request(host, "/github/inventory"+(id ? "?repository_id="+id : ""),signal),4*1024*1024);
+  if (!Array.isArray(data) || data.some(row=>!row || !Number.isSafeInteger(row.ID) || row.ID<=0 || typeof row.FullName!=="string" || !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(row.FullName))) throw new Error("invalid inventory");
+  return data as import("./GitHubPanel").RepoSummary[];
+}
+
+export type GitHubChallenge = { provider: string; state: string; destination: string };
+type GitHubProof = { code: string; verifier: string } | { challenge: GitHubChallenge; otp: string };
+
+async function postGitHubIntent(host: PraxisControlHost, id: number, revision: string, action: string, subject: string,
+  reason: string, key: string, fields: Record<string, string>) {
+  const review = ["review", "changes", "merge"].includes(action);
+  const self = ["request-read", "cancel-read"].includes(action);
+  return responseJSON(await host.request({
+    audience: controlAudience, path: basePath + (self ? "/github/access-requests" : review ? "/github/reviews" : "/github/changes"),
+    init: { method: "POST", headers: {Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": key},
+      body: JSON.stringify({repository_id: String(id), revision, action, subject, reason, ...fields}) },
+  }));
+}
+
+export async function beginGitHubChallenge(host: PraxisControlHost, id: number, revision: string, action: string,
+  subject: string, reason: string, key: string): Promise<GitHubChallenge> {
+  const value = await postGitHubIntent(host, id, revision, action, subject, reason, key, {assurance: "begin"});
+  if (!isRecord(value) || typeof value.provider !== "string" || typeof value.state !== "string" ||
+      typeof value.destination !== "string" || value.destination.length > 256 || typeof value.expires_at !== "string" ||
+      !(Date.parse(value.expires_at) > Date.now())) throw new Error("challenge_invalid");
+  return {provider: value.provider, state: value.state, destination: value.destination};
+}
+
+export async function githubChange(host: PraxisControlHost, id: number, revision: string, action: string,
+  subject: string, reason: string, key: string, proof?: GitHubProof) {
+  const fields: Record<string,string> = !proof ? {} : "challenge" in proof
+    ? {assurance: proof.otp, challenge_provider: proof.challenge.provider, challenge_state: proof.challenge.state}
+    : {github_code: proof.code, github_verifier: proof.verifier};
+  const value = await postGitHubIntent(host, id, revision, action, subject, reason, key, fields);
+  if (!isRecord(value) || typeof value.Kind !== "string" || value.Kind === "unverified" || value.Kind === "executing") throw new Error("unverified");
+  return value.Kind;
+}
+
+export type GitHubRoleVote = { User:string; GitHubID:number; ReviewID:number; TeamID:number };
+type BranchHead = { Branch: string; SHA: string };
+export type GitHubHeadCheck = { Expected: BranchHead; Actual: BranchHead };
+export type InstallationIncident = {
+  Role: "governance" | "merge" | "code";
+  InstallationID: string;
+  Organization: boolean;
+  Reason: "suspend" | "deleted" | "removed" | "selection";
+};
+export type GitHubAuditEntry = {
+  Inspection?: import("./GitHubProtection").ProtectionGaps & {Missing?:string[];Repairs?:import("./GitHubProtection").RuleRepair[]};
+  Repairs?: import("./GitHubProtection").RuleRepair[];
+  Missing?: string[];
+  CreatedRules?: {ID:number;Name:string}[];
+  Installation?: InstallationIncident;
+  Push?: import("./GitHubPush").PushDetails;
+  HeadCheck?: GitHubHeadCheck;
+  OTPVerified?: boolean;
+  CheckID?:number; CheckState?:string;
+  Sequence: number; ID: string; Actor: string; Kind: string; Operation: string;
+  At: string; Reason: string; Task: string; Pull: number; Head: string;
+  MergeSHA: string; Requester: string; Beneficiary: string; Agent: string;
+  OwnerVote?: GitHubRoleVote; SecurityVote?: GitHubRoleVote;
+  Workspace: string; Reviewers?: string[]; ReviewID: number; AppID: number;
+};
+export type GitHubAuditPage = {
+  Tenant: string; FullName: string; Repository: number; Next: number; Entries: GitHubAuditEntry[];
+};
+
+export async function githubAudit(host: PraxisControlHost, repository: number, filter: string, before: number, signal: AbortSignal) {
+  const params = new URLSearchParams({repository_id:String(repository)});
+  if (filter.startsWith("#")) params.set("pull",filter.slice(1));
+  else if (filter) params.set("task",filter);
+  if (before) params.set("before",String(before));
+  const page = await responseJSON(await request(host,"/github/audit?"+params.toString(),signal),4*1024*1024) as GitHubAuditPage;
+  if (!page || page.Repository!==repository || !Array.isArray(page.Entries) || page.Entries.length>100 ||
+      !Number.isSafeInteger(page.Next) || page.Next<0 || (page.Next && page.Next!==page.Entries.at(-1)?.Sequence)) throw new Error("invalid audit page");
+  let last=before || Number.MAX_SAFE_INTEGER;
+  for (const e of page.Entries) {
+    if (!Number.isSafeInteger(e.Sequence) || e.Sequence<1 || e.Sequence>=last) throw new Error("invalid audit order");
+    last=e.Sequence;
+  }
+  return page;
+}
+
+export type PullReadiness = {
+  ChangedFiles:number;
+  Files:{Filename:string;Previous:string;Status:string;Sensitive:boolean}[];
+  Repository:number; Number:number; Head:string; Base:string;
+  Required:number; Accepted:number; Sensitive:boolean;
+  OwnerCandidates:number; SecurityCandidates:number; CanFillBothRoles:boolean;
+  HasOwner:boolean; HasSecurity:boolean; IndependentRoles:boolean;
+  Independent:boolean; Mergeable:boolean; ChangesRequested:boolean;
+  ChecksVerified:boolean; FailedChecks:string[]|null;
+};
+export async function githubReadiness(host:PraxisControlHost, repository:number, number:number, signal:AbortSignal) {
+  const status=await responseJSON(await request(host,"/github/readiness?repository_id="+repository+"&pull="+number,signal)) as PullReadiness;
+  if (!status || status.Repository!==repository || status.Number!==number ||
+      !Number.isSafeInteger(status.ChangedFiles) || status.ChangedFiles<1 ||
+      !Array.isArray(status.Files) || status.Files.length!==Math.min(status.ChangedFiles,20) ||
+      status.Files.some(f=>!f || !f.Filename || typeof f.Sensitive!=="boolean") ||
+      !Number.isSafeInteger(status.Required) || status.Required<1 ||
+      !Number.isSafeInteger(status.Accepted) || status.Accepted<0 ||
+      (status.Sensitive && (!Number.isSafeInteger(status.OwnerCandidates) || !Number.isSafeInteger(status.SecurityCandidates) || typeof status.CanFillBothRoles!=="boolean")) ||
+      (status.ChecksVerified && !Array.isArray(status.FailedChecks))) throw new Error("invalid readiness");
+  return status;
+}
+
+export type GitHubAccessReport = {
+  Repository:number; Member:number; Login:string; Role:string; User:string;
+  Frozen:boolean; Partial:boolean; TeamReadUnverified:boolean; CheckedAt:string;
+  Sources:{Kind:"Repository"|"Owner"|"Team"|"Organization"; Name:string; ID:number; Permission:string; RoleName:string}[]|null;
+  Grants:{Origin:string; Action:string; TeamID:number; Deny:boolean; Until:string; ReadWithout:boolean}[]|null;
+  Allowed:string[]|null;
+};
+export async function githubSources(host:PraxisControlHost, repository:number, member:number, signal:AbortSignal) {
+  const report=await responseJSON(await request(host,"/github/sources?repository_id="+repository+"&member_id="+member,signal)) as GitHubAccessReport;
+  if(!report || report.Repository!==repository || report.Member!==member || !report.Login ||
+    typeof report.Partial!=="boolean" || typeof report.TeamReadUnverified!=="boolean" ||
+    ![report.Grants,report.Sources,report.Allowed].every(v=>v===null || Array.isArray(v))) throw new Error("invalid access report");
+  return report;
+}
+
+export type AccountLink = {ClientID:string; ID:string; Login:string; Revision:string; Active:boolean};
+export type AccountConfirmation = GitHubChallenge & {github_id?:string; github_login?:string};
+
+function accountLink(raw: unknown): AccountLink {
+  if (!isRecord(raw) || typeof raw.ClientID !== "string" || typeof raw.Active !== "boolean" ||
+    typeof raw.Revision !== "string" || !/^\d+$/.test(raw.Revision) ||
+    typeof raw.ID !== "string" || typeof raw.Login !== "string" ||
+    (raw.Active && (!/^\d+$/.test(raw.ID) || !/^[a-zA-Z0-9_-]{1,100}$/.test(raw.Login)))) throw new Error("invalid_account");
+  return {ClientID:raw.ClientID, ID:raw.ID, Login:raw.Login, Revision:raw.Revision, Active:raw.Active};
+}
+
+export async function githubAccount(host: PraxisControlHost, signal: AbortSignal) {
+  return accountLink(await responseJSON(await request(host,"/github/account",signal)));
+}
+
+async function accountAction(host: PraxisControlHost, account: AccountLink, key: string, fields: Record<string,string>) {
+  return responseJSON(await host.request({
+    audience:controlAudience, path:basePath+"/github/account",
+    init:{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","Idempotency-Key":key},
+      body:JSON.stringify({action:account.Active?"unlink":"link", revision:account.Revision,...fields})},
+  }));
+}
+
+export async function beginAccountLink(host: PraxisControlHost, account: AccountLink, key: string): Promise<AccountConfirmation> {
+  const fields: Record<string,string> = {assurance:"begin"};
+  if (!account.Active) {
+    if (!host.authorizeReview || !account.ClientID) throw new Error("missing_authorization");
+    const oauth = await host.authorizeReview(account.ClientID);
+    fields.github_code = oauth.code;
+    fields.github_verifier = oauth.verifier;
+  }
+  const raw = await accountAction(host,account,key,fields);
+  if (!isRecord(raw) || typeof raw.provider!=="string" || typeof raw.state!=="string" || typeof raw.destination!=="string" ||
+      typeof raw.expires_at!=="string" || !(Date.parse(raw.expires_at)>Date.now())) throw new Error("invalid_challenge");
+  const value = {provider:raw.provider,state:raw.state,destination:raw.destination};
+  if (account.Active) return value;
+  if (typeof raw.github_id!=="string" || !/^\d+$/.test(raw.github_id) || typeof raw.github_login!=="string" ||
+      !/^[a-zA-Z0-9_-]{1,100}$/.test(raw.github_login)) throw new Error("invalid_candidate");
+  return {...value,github_id:raw.github_id,github_login:raw.github_login};
+}
+
+export async function confirmAccountLink(host: PraxisControlHost, account: AccountLink, key: string, c: AccountConfirmation, code: string) {
+  const fields: Record<string,string> = {assurance:code,challenge_provider:c.provider,challenge_state:c.state};
+  if (!account.Active && c.github_id && c.github_login) {
+    fields.github_id=c.github_id;
+    fields.github_login=c.github_login;
+  }
+  const next=accountLink(await accountAction(host,account,key,fields));
+  if (next.Active===account.Active || next.ID!==(account.Active?account.ID:c.github_id)) throw new Error("account_unverified");
+  return next;
+}

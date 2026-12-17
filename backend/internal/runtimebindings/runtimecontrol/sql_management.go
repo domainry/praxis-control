@@ -85,10 +85,15 @@ func (repository *SQLRepository) ListWorkspaceManagement(ctx context.Context, in
 	items := make([]handlers.WorkspaceManagementItem, 0, input.Page.Size)
 	for rows.Next() {
 		var item handlers.WorkspaceManagementItem
-		var workspaceID, runtimeID, state string
+		var workspaceID, runtimeID, state, desired, runtimeState string
 		var createdAt, updatedAt int64
-		if err := rows.Scan(&workspaceID, &runtimeID, &item.UserID, &item.ExecutionProfile, &item.RelativePath, &state, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&workspaceID, &runtimeID, &item.UserID, &item.ExecutionProfile, &item.RelativePath, &state, &desired, &runtimeState, &createdAt, &updatedAt); err != nil {
 			return handlers.WorkspaceManagementPage{}, err
+		}
+		if desired == string(domain.WorkspaceDesiredDeleted) {
+			state = string(domain.WorkspaceDeleting)
+		} else if state == string(domain.WorkspaceReady) && runtimeState != string(domain.StateReady) {
+			state = string(domain.WorkspaceUnavailable)
 		}
 		item.WorkspaceID, item.RuntimeID, item.State = domain.WorkspaceID(workspaceID), domain.RuntimeID(runtimeID), domain.WorkspaceState(state)
 		item.CreatedAt, item.UpdatedAt = time.UnixMilli(createdAt).UTC(), time.UnixMilli(updatedAt).UTC()
@@ -106,7 +111,7 @@ func (repository *SQLRepository) ListWorkspaceManagement(ctx context.Context, in
 func buildWorkspaceManagementSelect(renderer query.Renderer, input handlers.WorkspaceManagementQuery, joins []query.Join, predicate query.Predicate) (string, []any, error) {
 	return query.NewSelectBuilder(renderer, workspaceTable).Alias("w").Projections(
 		qualified("w", "workspace_id"), qualified("r", "runtime_id"), qualified("o", "user_id"), qualified("o", "execution_profile"),
-		qualified("w", "relative_path"), qualified("w", "state"), qualified("w", "created_at_ms"), qualified("w", "updated_at_ms"),
+		qualified("w", "relative_path"), qualified("w", "state"), qualified("w", "desired_state"), qualified("r", "state"), qualified("w", "created_at_ms"), qualified("w", "updated_at_ms"),
 	).Join(joins...).Where(predicate).OrderBy(workspaceManagementOrder(input.Sort)...).
 		Limit(input.Page.Size).Offset(input.Page.Offset()).Build()
 }
@@ -146,7 +151,22 @@ func runtimeManagementPredicate(input handlers.RuntimeManagementQuery) query.Pre
 func workspaceManagementPredicate(input handlers.WorkspaceManagementQuery) query.Predicate {
 	predicates := []query.Predicate{query.EqualValue(query.QualifiedColumn("w", "tenant_id"), input.TenantID)}
 	if input.State != "" {
-		predicates = append(predicates, query.EqualValue(query.QualifiedColumn("w", "state"), string(input.State)))
+		state := query.QualifiedColumn("w", "state")
+		desired := query.QualifiedColumn("w", "desired_state")
+		runtime := query.QualifiedColumn("r", "state")
+		matches := query.EqualValue(state, string(input.State))
+		switch input.State {
+		case domain.WorkspaceDeleting:
+			matches = query.EqualValue(desired, string(domain.WorkspaceDesiredDeleted))
+		case domain.WorkspaceReady:
+			matches = query.And(matches, query.EqualValue(runtime, string(domain.StateReady)))
+		case domain.WorkspaceUnavailable:
+			matches = query.Or(matches, query.And(query.EqualValue(state, string(domain.WorkspaceReady)), query.NotEqualValue(runtime, string(domain.StateReady))))
+		}
+		if input.State != domain.WorkspaceDeleting {
+			matches = query.And(matches, query.NotEqualValue(desired, string(domain.WorkspaceDesiredDeleted)))
+		}
+		predicates = append(predicates, matches)
 	}
 	if input.RuntimeID != "" {
 		predicates = append(predicates, query.EqualValue(query.QualifiedColumn("r", "runtime_id"), string(input.RuntimeID)))

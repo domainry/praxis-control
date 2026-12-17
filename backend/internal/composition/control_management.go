@@ -32,7 +32,37 @@ func (application controlManagementApplication) ListGitConnections(ctx context.C
 }
 
 func (application controlManagementApplication) ListRepositoryBindings(ctx context.Context, query domain.RepositoryBindingManagementQuery) (domain.RepositoryBindingManagementPage, error) {
-	return handlers.ListRepositoryBindingManagement(ctx, application.repository, query)
+	if query.ViewerID == "" {
+		return handlers.ListRepositoryBindingManagement(ctx, application.repository, query)
+	}
+	// Filter before counting and pagination so hidden bindings cannot be inferred
+	// from empty pages or totals. Fetch each batch outside the GitHub API calls.
+	page := domain.RepositoryBindingManagementPage{Page: query.Page, Items: []domain.RepositoryBindingManagementItem{}}
+	batch := query
+	batch.Page = domain.ManagementPage{Number: 1, Size: domain.MaxManagementPageSize}
+	for {
+		values, err := handlers.ListRepositoryBindingManagement(ctx, application.repository, batch)
+		if err != nil {
+			return domain.RepositoryBindingManagementPage{}, err
+		}
+		for _, item := range values.Items {
+			if ctx.Err() != nil {
+				return domain.RepositoryBindingManagementPage{}, ctx.Err()
+			}
+			if _, err := application.repository.WorkspaceBindingForUser(ctx, query.TenantID, query.ViewerID, item.RepositoryBindingID); err != nil {
+				continue
+			}
+			if page.Total >= int64(query.Page.Offset()) && len(page.Items) < query.Page.Size {
+				page.Items = append(page.Items, item)
+			}
+			page.Total++
+		}
+		if int64(batch.Page.Offset()+len(values.Items)) >= values.Total || len(values.Items) == 0 {
+			break
+		}
+		batch.Page.Number++
+	}
+	return page, nil
 }
 
 func (application controlManagementApplication) ListEnvironmentBlueprints(ctx context.Context, query domain.EnvironmentBlueprintManagementQuery) (domain.EnvironmentBlueprintManagementPage, error) {

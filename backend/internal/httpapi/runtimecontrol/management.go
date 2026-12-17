@@ -17,6 +17,7 @@ import (
 	"github.com/domainry/domainry-foundation/httpresponse"
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	identityhttp "github.com/domainry/domainry-identity-sdk/httpmiddleware"
+	gov "github.com/domainry/praxis-control/internal/domain/githubgov"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 	protocol "github.com/domainry/praxis-protocol/go/v9"
 	"github.com/domainry/praxis-protocol/go/v9/managementhttp"
@@ -46,6 +47,21 @@ const (
 	policyInfrastructureStatusList       = "control.infrastructure_status.list"
 	policyGitConnectionList              = "control.git_connection.list"
 	policyRepositoryBindingList          = "control.repository_binding.list"
+	policyReadRequest                    = "control.github.access"
+	policyReview                         = "control.github.review"
+	policyGovernance                     = "control.github.change"
+	policyAccount                        = "control.github.account"
+	policyAccountChange                  = "control.github.account_change"
+	policyGitHubReadiness                = "control.github.readiness"
+	policyGitHubSources                  = "control.github.sources"
+	policyGitHubAudit                    = "control.github.audit"
+	policyDashboard                      = "control.github.inventory"
+	policyGitImpact                      = "control.git_connection.impact"
+	policyRuntimeAction                  = "control.runtime.action"
+	policyGitChange                      = "control.git_connection.change"
+	policyGitStack                       = "control.git_repository.stack"
+	policyGitSync                        = "control.git_connection.sync"
+	policyGitDiscovery                   = "control.git_connection.discover"
 	policyGitConnectionCreate            = "control.git_connection.create"
 	policyRepositoryBindingCreate        = "control.repository_binding.create"
 	policyEnvironmentBlueprintList       = "control.environment_blueprint.list"
@@ -62,7 +78,100 @@ type ManagementEndpointPolicy struct {
 	protocol.ManagementEndpointSecurityPolicy
 }
 
+const myProjectRead = "control.project.mine"
+const myProjectWrite = "control.project.apply"
+const projectRead = "control.project.list"
+const projectWrite = "control.project.change"
+
 var managementPolicyTemplates = []ManagementEndpointPolicy{
+	readManagementPolicy(myProjectRead, ManagementBasePath+"/my-projects", PermissionWorkspaceRead, "control.project.mine.v1", "control.project.viewed", stringSet()),
+	mutationManagementPolicy(myProjectWrite, protocol.ManagementEndpointWrite, ManagementBasePath+"/my-projects", PermissionWorkspaceManage, "control.project.apply.v1", "control.project.applied", []protocol.ManagementFieldPolicy{
+		managementEnumField("/action", "request", "request_upgrade", "request_cloud", "cleanup_space", "register_local", "register_remote", "remove_device", "cancel", "start", "tools"),
+		managementField("/access", protocol.ManagementContentOpaqueID, 0, 16),
+		managementField("/profile", protocol.ManagementContentOpaqueID, 0, 191),
+		managementField("/environment", protocol.ManagementContentOpaqueID, 0, 191),
+		managementField("/source", protocol.ManagementContentPlainText, 0, 191),
+		managementField("/reason", protocol.ManagementContentPlainText, 1, 512),
+		managementField("/revision", protocol.ManagementContentOpaqueID, 1, 20),
+	}),
+	readManagementPolicy(projectRead, ManagementBasePath+"/projects", PermissionRepositoryRead, "control.project.list.v1", "control.project.listed", stringSet()),
+	mutationManagementPolicy(projectWrite, protocol.ManagementEndpointWrite, ManagementBasePath+"/projects", PermissionRepositoryBindingManage, "control.project.change.v1", "control.project.changed", []protocol.ManagementFieldPolicy{
+		managementEnumField("/action", "grant_repository", "revoke_repository", "placement", "auto_placement", "register_node", "remove_node", "pause_node", "resume_node", "set_isolation_tier", "exit", "request", "request_upgrade", "cancel", "approve", "reject", "revoke"),
+		managementField("/access", protocol.ManagementContentOpaqueID, 0, 16),
+		managementField("/revision", protocol.ManagementContentOpaqueID, 1, 20),
+		managementField("/reason", protocol.ManagementContentPlainText, 1, 512),
+
+		managementField("/user", protocol.ManagementContentOpaqueID, 0, 191),
+		managementField("/source", protocol.ManagementContentPlainText, 0, 191),
+		managementField("/until", protocol.ManagementContentPlainText, 0, 40),
+		managementField("/nodes/*/id", protocol.ManagementContentOpaqueID, 0, 191),
+		managementField("/repos/*/access", protocol.ManagementContentOpaqueID, 0, 16),
+		managementField("/repos/*/id", protocol.ManagementContentOpaqueID, 0, 191),
+	}),
+	readManagementPolicy(policyAccount, ManagementBasePath+"/github/account", PermissionRepositoryRead, "control.github.account.v1", "control.github.account_read", stringSet()),
+	mutationManagementPolicy(policyAccountChange, protocol.ManagementEndpointWrite, ManagementBasePath+"/github/account", PermissionRepositoryRead, "control.github.account_change.v1", "control.github.account_changed", []protocol.ManagementFieldPolicy{
+		managementEnumField("/action", "link", "unlink"),
+		managementField("/revision", protocol.ManagementContentOpaqueID, 1, 20),
+		managementField("/github_code", protocol.ManagementContentSecret, 0, 128),
+		managementField("/github_verifier", protocol.ManagementContentSecret, 0, 43),
+		managementField("/github_id", protocol.ManagementContentOpaqueID, 0, 20),
+		managementField("/github_login", protocol.ManagementContentOpaqueID, 0, 100),
+		managementField("/assurance", protocol.ManagementContentSecret, 1, 6),
+		managementField("/challenge_provider", protocol.ManagementContentOpaqueID, 0, 191),
+		managementField("/challenge_state", protocol.ManagementContentSecret, 0, 2048),
+	}),
+	mutationManagementPolicy(policyReadRequest, protocol.ManagementEndpointWrite, ManagementBasePath+"/github/access-requests", PermissionRepositoryRead, "control.github.access.v1", "control.github.requested", []protocol.ManagementFieldPolicy{
+		managementField("/repository_id", protocol.ManagementContentOpaqueID, 1, 20),
+		managementField("/subject", protocol.ManagementContentOpaqueID, 1, 191),
+		managementField("/revision", protocol.ManagementContentOpaqueID, 1, 64),
+		managementField("/reason", protocol.ManagementContentPlainText, 1, 512),
+		managementEnumField("/action", "request-read", "cancel-read"),
+	}),
+	mutationManagementPolicy(policyReview, protocol.ManagementEndpointWrite, ManagementBasePath+"/github/reviews", PermissionRepositoryRead, "control.github.review.v1", "control.github.reviewed", []protocol.ManagementFieldPolicy{
+		managementField("/repository_id", protocol.ManagementContentOpaqueID, 1, 20),
+		managementField("/subject", protocol.ManagementContentOpaqueID, 1, 191),
+		managementField("/revision", protocol.ManagementContentOpaqueID, 1, 64),
+		managementField("/reason", protocol.ManagementContentPlainText, 1, 512),
+		managementField("/github_code", protocol.ManagementContentSecret, 0, 128),
+		managementField("/github_verifier", protocol.ManagementContentSecret, 0, 43),
+		managementField("/assurance", protocol.ManagementContentSecret, 0, 6),
+		managementField("/challenge_provider", protocol.ManagementContentOpaqueID, 0, 191),
+		managementField("/challenge_state", protocol.ManagementContentSecret, 0, 2048),
+		managementEnumField("/action", "review", "changes", "merge"),
+	}),
+	mutationManagementPolicy(policyGovernance, protocol.ManagementEndpointWrite, ManagementBasePath+"/github/changes", PermissionRepositoryConnectionManage, "control.github.change.v1", "control.github.changed", []protocol.ManagementFieldPolicy{
+		managementField("/repository_id", protocol.ManagementContentOpaqueID, 1, 20),
+		managementField("/subject", protocol.ManagementContentOpaqueID, 1, 191),
+		managementField("/revision", protocol.ManagementContentOpaqueID, 1, 64),
+		managementField("/reason", protocol.ManagementContentPlainText, 1, 512),
+		managementField("/assurance", protocol.ManagementContentSecret, 0, 6),
+		managementField("/challenge_provider", protocol.ManagementContentOpaqueID, 0, 191),
+		managementField("/challenge_state", protocol.ManagementContentSecret, 0, 2048),
+		managementEnumField("/action", "read", "rules", "team-read", "team-write", "member-read", "member-write", "revoke", "freeze", "unfreeze", "approve", "reject", "withdraw"),
+	}),
+	readManagementPolicy(policyGitHubReadiness, ManagementBasePath+"/github/readiness", PermissionRepositoryRead, "control.github.readiness.v1", "control.github.readiness_checked", stringSet("repository_id", "pull")),
+	readManagementPolicy(policyGitHubSources, ManagementBasePath+"/github/sources", PermissionRepositoryConnectionManage, "control.github.sources.v1", "control.github.sources_checked", stringSet("repository_id", "member_id")),
+	readManagementPolicy(policyGitHubAudit, ManagementBasePath+"/github/audit", PermissionRepositoryConnectionManage, "control.github.audit.v1", "control.github.audit_read", stringSet("repository_id", "before", "pull", "task")),
+	readManagementPolicy(policyDashboard, ManagementBasePath+"/github/inventory", PermissionRepositoryRead, "control.github.inventory.v1", "control.github.inspected", stringSet("repository_id")),
+	readManagementPolicy(policyGitImpact, ManagementBasePath+"/git-connections/impact", PermissionRepositoryConnectionManage,
+		"control.git_connection.impact.v1", "control.git_connection.inspected", stringSet("connection_id")),
+	mutationManagementPolicy(policyRuntimeAction, protocol.ManagementEndpointWrite, ManagementBasePath+"/runtimes/action", PermissionWorkspaceManage,
+		"control.runtime.action.v1", "control.runtime.requested", []protocol.ManagementFieldPolicy{
+			managementField("/runtime_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/execution_profile", protocol.ManagementContentOpaqueID, 1, 191),
+			managementEnumField("/action", "start", "stop", "delete"),
+		}),
+	mutationManagementPolicy(policyGitChange, protocol.ManagementEndpointWrite, ManagementBasePath+"/git-connections/change", PermissionRepositoryConnectionManage,
+		"control.git_connection.change.v1", "control.git_connection.changed", []protocol.ManagementFieldPolicy{
+			managementField("/connection_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/fingerprint", protocol.ManagementContentOpaqueID, 1, 71),
+			managementEnumField("/action", "enable", "disable", "delete", "edit"),
+			{JSONPointer: "/upstream_origin", Kind: protocol.ManagementContentURL, MaximumBytes: 512, AllowedSchemes: []string{"https"}},
+			managementField("/credential_secret_id", protocol.ManagementContentOpaqueID, 0, 191),
+			managementField("/credential_grant_id", protocol.ManagementContentOpaqueID, 0, 191),
+			managementField("/grants/*/id", protocol.ManagementContentOpaqueID, 0, 191),
+			managementField("/grants/*/grant_id", protocol.ManagementContentOpaqueID, 0, 191),
+		}),
 	readManagementPolicy(
 		policyRuntimeList, ManagementBasePath+"/runtimes", PermissionControlResourceRead, "control.runtime.list.v1", "control.runtime.listed",
 		stringSet("page", "page_size", "sort", "direction", "state", "driver", "user_id", "execution_profile"),
@@ -102,6 +211,29 @@ var managementPolicyTemplates = []ManagementEndpointPolicy{
 		stringSet("page", "page_size", "sort", "direction", "session_id", "workspace_id", "user_id"),
 	),
 	mutationManagementPolicy(
+		policyGitStack, protocol.ManagementEndpointWrite, ManagementBasePath+"/git-repositories/stack", PermissionEnvironmentBlueprintManage,
+		"control.git_repository.stack.v1", "control.git_repository.inspected", []protocol.ManagementFieldPolicy{
+			managementField("/repository_binding_id", protocol.ManagementContentOpaqueID, 1, 191),
+		},
+	),
+	mutationManagementPolicy(
+		policyGitSync, protocol.ManagementEndpointWrite, ManagementBasePath+"/git-repositories/sync", PermissionRepositoryConnectionManage,
+		"control.git_connection.sync.v1", "control.git_connection.synced", []protocol.ManagementFieldPolicy{
+			managementField("/expected_secret", protocol.ManagementContentOpaqueID, 0, 191),
+			managementField("/expected_grant", protocol.ManagementContentOpaqueID, 0, 191),
+			managementField("/connection_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/revision", protocol.ManagementContentOpaqueID, 1, 191),
+		},
+	),
+	mutationManagementPolicy(
+		policyGitDiscovery, protocol.ManagementEndpointWrite, ManagementBasePath+"/git-repositories/discover", PermissionRepositoryConnectionManage,
+		"control.git_connection.discover.v1", "control.git_connection.discovered", []protocol.ManagementFieldPolicy{
+			managementEnumField("/provider", "github", "gitlab", "gitea"),
+			managementURLField("/upstream_origin", "https"),
+			managementField("/token", protocol.ManagementContentSecret, 1, 4096),
+		},
+	),
+	mutationManagementPolicy(
 		policyGitConnectionCreate, protocol.ManagementEndpointWrite, ManagementBasePath+"/git-connections", PermissionRepositoryConnectionManage,
 		"control.git_connection.create.v1", "control.git_connection.created", []protocol.ManagementFieldPolicy{
 			managementField("/connection_id", protocol.ManagementContentOpaqueID, 1, 191),
@@ -116,6 +248,8 @@ var managementPolicyTemplates = []ManagementEndpointPolicy{
 		"control.repository_binding.create.v1", "control.repository_binding.created", []protocol.ManagementFieldPolicy{
 			managementField("/repository_binding_id", protocol.ManagementContentOpaqueID, 1, 191),
 			managementField("/connection_id", protocol.ManagementContentOpaqueID, 1, 191),
+			managementField("/credential_grant_id", protocol.ManagementContentOpaqueID, 0, 191),
+			managementField("/binding_revision", protocol.ManagementContentOpaqueID, 0, 191),
 			managementField("/repository_path", protocol.ManagementContentPlainText, 1, 512),
 			managementField("/default_branch", protocol.ManagementContentPlainText, 0, 255),
 			managementEnumField("/access", "read_only", "read_write"),
@@ -200,6 +334,10 @@ func mutationManagementPolicy(
 ) ManagementEndpointPolicy {
 	resource, action := splitManagementPermission(permission)
 	contentType := "application/json"
+	bodyLimit := uint64(maximumManagementBodyBytes)
+	if id == policyGitChange {
+		bodyLimit = 2 << 20
+	}
 	return ManagementEndpointPolicy{
 		ManagementEndpointSecurityPolicy: protocol.ManagementEndpointSecurityPolicy{
 			ContractVersion: protocol.ManagementEndpointSecurityContractVersion, ID: id, Kind: kind,
@@ -211,7 +349,7 @@ func mutationManagementPolicy(
 			CSRF:                   protocol.ManagementCSRFNotApplicableBearerOnly,
 			AllowedQueryParameters: []string{},
 			Body: protocol.ManagementBodyPolicy{
-				MaximumBytes: uint64(maximumManagementBodyBytes), ContentType: &contentType, StrictJSON: true, DTOPolicyID: dtoPolicyID, Fields: fields,
+				MaximumBytes: bodyLimit, ContentType: &contentType, StrictJSON: true, DTOPolicyID: dtoPolicyID, Fields: fields,
 			},
 			Idempotency: protocol.ManagementIdempotencyRequired,
 			RateLimit:   protocol.ManagementRateLimitPolicy{MaximumRequests: uint64(writeRequestsPerMinute), WindowSeconds: 60},
@@ -275,7 +413,22 @@ type ManagementApplication interface {
 
 type Clock interface{ Now() time.Time }
 
+type githubCommand func(context.Context, string, string, string, gov.Command) (gov.Event, error)
 type Config struct {
+	GitHubAccounts           GitHubAccounts
+	GitHubAssurance          identitysdk.ActionAssurance
+	GitHubChallenges         GitHubChallengeStore
+	GitHubCommand            githubCommand
+	ApplyRuntimeAction       runtimeActionFunc
+	StackBinding             stackLoader
+	GitLifecycle             GitLifecycle
+	GitHubReadiness          func(context.Context, string, string, int64, int64) (any, error)
+	GitHubSources            func(context.Context, string, string, int64, int64) (any, error)
+	GitHubAudit              func(context.Context, string, string, gov.AuditQuery) (gov.AuditPage, error)
+	Projects                 domain.ProjectStore
+	ProjectTools             func(context.Context, string, string, string) (map[string]string, error)
+	GitHubDashboard          func(context.Context, string, string, int64, bool) (any, error)
+	GitDiscovery             discoveryLoader
 	AllowedOrigins           []string
 	Development              bool
 	RuntimeGatewayConfigured bool
@@ -284,6 +437,21 @@ type Config struct {
 }
 
 type managementHandler struct {
+	gitHubAccounts           GitHubAccounts
+	gitHubAssurance          identitysdk.ActionAssurance
+	gitHubChallenges         GitHubChallengeStore
+	gitHubCommand            githubCommand
+	applyRuntimeAction       runtimeActionFunc
+	stackBinding             stackLoader
+	gitLifecycle             GitLifecycle
+	discoveryTransport       http.RoundTripper
+	gitHubReadiness          func(context.Context, string, string, int64, int64) (any, error)
+	gitHubSources            func(context.Context, string, string, int64, int64) (any, error)
+	gitHubAudit              func(context.Context, string, string, gov.AuditQuery) (gov.AuditPage, error)
+	projects                 domain.ProjectStore
+	projectTools             func(context.Context, string, string, string) (map[string]string, error)
+	gitHubDashboard          func(context.Context, string, string, int64, bool) (any, error)
+	gitDiscovery             discoveryLoader
 	transport                http.Handler
 	authentication           *identityhttp.Middleware
 	application              ManagementApplication
@@ -320,7 +488,20 @@ func NewManagementHandler(
 		clock = systemClock{}
 	}
 	handler := &managementHandler{
-		application: application, rateLimiter: rateLimiter, securityEvents: securityEvents,
+		gitHubAccounts:     config.GitHubAccounts,
+		gitHubAssurance:    config.GitHubAssurance,
+		gitHubChallenges:   config.GitHubChallenges,
+		gitLifecycle:       config.GitLifecycle,
+		applyRuntimeAction: config.ApplyRuntimeAction,
+		stackBinding:       config.StackBinding,
+		gitDiscovery:       config.GitDiscovery,
+		gitHubReadiness:    config.GitHubReadiness,
+		gitHubSources:      config.GitHubSources,
+		gitHubAudit:        config.GitHubAudit,
+		projects:           config.Projects, projectTools: config.ProjectTools,
+		gitHubDashboard: config.GitHubDashboard,
+		gitHubCommand:   config.GitHubCommand,
+		application:     application, rateLimiter: rateLimiter, securityEvents: securityEvents,
 		clock: clock, runtimeGatewayConfigured: config.RuntimeGatewayConfigured,
 		requestSnapshot: config.RequestSnapshot,
 		policiesByID:    map[string]ManagementEndpointPolicy{}, policies: policies,
@@ -357,7 +538,7 @@ func buildManagementEndpointPolicies(origins []string) ([]ManagementEndpointPoli
 }
 
 func (handler *managementHandler) register() error {
-	if len(handler.policies) != 15 {
+	if len(handler.policies) != len(managementPolicyTemplates) {
 		return errors.New("control management endpoint policy registry is incomplete")
 	}
 	for _, policy := range handler.policies {
@@ -401,6 +582,23 @@ func (handler *managementHandler) register() error {
 		{policyEnvironmentBlueprintList, http.HandlerFunc(handler.listEnvironmentBlueprints)},
 		{policyEnvironmentList, http.HandlerFunc(handler.listEnvironments)},
 		{policySessionLocatorList, http.HandlerFunc(handler.listSessionLocator)},
+		{policyRuntimeAction, http.HandlerFunc(handler.runtimeAction)},
+		{policyGitChange, http.HandlerFunc(handler.changeGitConnection)},
+		{policyGitImpact, http.HandlerFunc(handler.gitConnectionImpact)},
+		{policyGitHubReadiness, http.HandlerFunc(handler.githubReadiness)},
+		{policyGitHubSources, http.HandlerFunc(handler.githubSources)},
+		{policyGitHubAudit, http.HandlerFunc(handler.githubAudit)},
+		{myProjectRead, http.HandlerFunc(handler.projectsHTTP)}, {myProjectWrite, http.HandlerFunc(handler.projectsHTTP)},
+		{projectRead, http.HandlerFunc(handler.projectsHTTP)}, {projectWrite, http.HandlerFunc(handler.projectsHTTP)},
+		{policyDashboard, http.HandlerFunc(handler.githubInventory)},
+		{policyAccount, http.HandlerFunc(handler.githubAccount)},
+		{policyAccountChange, http.HandlerFunc(handler.githubAccount)},
+		{policyGovernance, handler.githubChange(policyGovernance)},
+		{policyReadRequest, handler.githubChange(policyReadRequest)},
+		{policyReview, handler.githubChange(policyReview)},
+		{policyGitStack, http.HandlerFunc(handler.repositoryStack)},
+		{policyGitSync, http.HandlerFunc(handler.discoverGitRepositories)},
+		{policyGitDiscovery, http.HandlerFunc(handler.discoverGitRepositories)},
 		{policyGitConnectionCreate, http.HandlerFunc(handler.createGitConnection)},
 		{policyRepositoryBindingCreate, http.HandlerFunc(handler.createRepositoryBinding)},
 		{policyEnvironmentBlueprintCreate, http.HandlerFunc(handler.createEnvironmentBlueprint)},
@@ -480,12 +678,22 @@ func (handler *managementHandler) createRuntimeSnapshot(response http.ResponseWr
 }
 
 func (handler *managementHandler) registerEndpoint(registry *managementhttp.Registry, policy ManagementEndpointPolicy, endpoint http.Handler) error {
-	endpoint = handler.requireTenantWidePermission(policy, endpoint)
+	endpoint = handler.requireManagementPermission(policy, endpoint)
 	if policy.Assurance.ReauthorizationRequired {
 		endpoint = handler.authentication.RequireReauthorization(identitysdk.AccessRequest{
 			ObjectKey: policy.ExactPermission.Resource,
 			Action:    policy.ExactPermission.Action,
-		}, nil, endpoint)
+		}, func(r *http.Request) identitysdk.ResourceFacts {
+			principal, ok := identitysdk.PrincipalFromContext(r.Context())
+			if !ok || !principal.Known {
+				return nil
+			}
+			facts := identitysdk.ResourceFacts{"tenant_id": principal.TenantID, "user_id": principal.UserID, "authorization_revision": principal.AuthorizationRevision, "endpoint_policy": policy.ID}
+			if policy.ID == policyRuntimeAction || policy.ID == myProjectRead || policy.ID == myProjectWrite {
+				facts["owner_user_id"] = principal.UserID
+			}
+			return facts
+		}, endpoint)
 	}
 	endpoint = handler.authentication.RequirePasswordChanged(endpoint)
 	endpoint = handler.authentication.Authenticate(endpoint)
@@ -670,6 +878,9 @@ func (handler *managementHandler) listRepositoryBindings(response http.ResponseW
 	}
 	if !handler.allowRate(response, request, policy, principal) {
 		return
+	}
+	if !principal.HasPermission(PermissionRepositoryConnectionManage) || principal.AccessBundle == nil || !hasTenantWideDataScope(*principal.AccessBundle, PermissionRepositoryConnectionManage) {
+		query.ViewerID = principal.UserID
 	}
 	page, err := handler.application.ListRepositoryBindings(request.Context(), query)
 	if err != nil {
@@ -897,6 +1108,8 @@ func (handler *managementHandler) createGitConnection(response http.ResponseWrit
 }
 
 type createRepositoryBindingRequest struct {
+	CredentialGrantID   string `json:"credential_grant_id"`
+	BindingRevision     string `json:"binding_revision"`
 	RepositoryBindingID string `json:"repository_binding_id"`
 	ConnectionID        string `json:"connection_id"`
 	RepositoryPath      string `json:"repository_path"`
@@ -939,7 +1152,7 @@ func (handler *managementHandler) createRepositoryBinding(response http.Response
 		Principal: domain.RepositoryManagementPrincipal{
 			TenantID: principal.TenantID, UserID: principal.UserID, AuthorizationRevision: principal.AuthorizationRevision,
 		},
-		RepositoryBindingID: input.RepositoryBindingID, ConnectionID: input.ConnectionID, RepositoryPath: input.RepositoryPath,
+		CredentialGrantID: input.CredentialGrantID, BindingRevision: input.BindingRevision, RepositoryBindingID: input.RepositoryBindingID, ConnectionID: input.ConnectionID, RepositoryPath: input.RepositoryPath,
 		DefaultBranch: input.DefaultBranch, Access: domain.RepositoryAccess(input.Access), Active: input.Active,
 		IdempotencyKey: strings.TrimSpace(request.Header.Get("Idempotency-Key")), EventID: eventID, OccurredAt: handler.clock.Now().UTC(),
 	})
@@ -1105,12 +1318,12 @@ func randomManagementEventID() (string, bool) {
 	return hex.EncodeToString(value), true
 }
 
-func (handler *managementHandler) requireTenantWidePermission(policy ManagementEndpointPolicy, next http.Handler) http.Handler {
+func (handler *managementHandler) requireManagementPermission(policy ManagementEndpointPolicy, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		permission := managementPermission(policy)
 		principal, ok := identitysdk.PrincipalFromContext(request.Context())
 		if !ok || principal.AccessBundle == nil || principal.AccessBundle.Validate(handler.clock.Now().UTC()) != nil || !principal.HasPermission(permission) ||
-			!hasTenantWideDataScope(*principal.AccessBundle, permission) {
+			!hasManagementScope(*principal.AccessBundle, permission, policy.ID == policyRuntimeAction || policy.ID == myProjectRead || policy.ID == myProjectWrite) {
 			handler.reject(response, request, policy, http.StatusForbidden, "forbidden", "tenant_wide_scope_required")
 			return
 		}
@@ -1119,6 +1332,11 @@ func (handler *managementHandler) requireTenantWidePermission(policy ManagementE
 }
 
 func hasTenantWideDataScope(bundle identitysdk.AccessBundle, permission string) bool {
+	return hasManagementScope(bundle, permission, false)
+}
+
+// Runtime actions resolve the owner from the authenticated principal, never from the payload.
+func hasManagementScope(bundle identitysdk.AccessBundle, permission string, allowOwner bool) bool {
 	separator := strings.LastIndexByte(permission, '.')
 	if separator <= 0 || separator == len(permission)-1 {
 		return false
@@ -1136,7 +1354,7 @@ func hasTenantWideDataScope(bundle identitysdk.AccessBundle, permission string) 
 			continue
 		}
 		for _, scope := range policy.DataScopes {
-			if scope == identitysdk.DataScopeAll {
+			if scope == identitysdk.DataScopeAll || (allowOwner && scope == identitysdk.DataScopeOwner) {
 				allowed = true
 			}
 		}
@@ -1507,3 +1725,321 @@ func writeJSON(response http.ResponseWriter, status int, value any) {
 type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now().UTC() }
+
+func (h *managementHandler) githubInventory(w http.ResponseWriter, r *http.Request) {
+	policy := h.policiesByID[policyDashboard]
+	principal, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok {
+		h.reject(w, r, policy, 401, "unauthorized", "principal_missing")
+		return
+	}
+	if !h.allowRate(w, r, policy, principal) {
+		return
+	}
+	if h.gitHubDashboard == nil {
+		writeError(w, 503, "control_unavailable")
+		return
+	}
+	ids := r.URL.Query()["repository_id"]
+	var id int64
+	if len(ids) > 0 {
+		n, err := strconv.ParseInt(ids[0], 10, 64)
+		if len(ids) != 1 || err != nil || n <= 0 {
+			h.reject(w, r, policy, 400, "invalid_request", "query_invalid")
+			return
+		}
+		id = n
+	}
+	result, err := h.gitHubDashboard(r.Context(), principal.TenantID, principal.UserID, id, principal.HasPermission(PermissionRepositoryConnectionManage) && principal.AccessBundle != nil && hasTenantWideDataScope(*principal.AccessBundle, PermissionRepositoryConnectionManage))
+	if err != nil {
+		writeError(w, 503, "control_unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, result)
+}
+
+func (h *managementHandler) githubChange(policyID string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		policy := h.policiesByID[policyID]
+		principal, ok := identitysdk.PrincipalFromContext(r.Context())
+		if !ok {
+			h.reject(w, r, policy, 401, "unauthorized", "principal_missing")
+			return
+		}
+		if !h.allowRate(w, r, policy, principal) {
+			return
+		}
+		if h.gitHubCommand == nil {
+			writeError(w, 503, "control_unavailable")
+			return
+		}
+		var cmd githubInput
+		if managementhttp.DecodeStrictJSON(r, policy.ManagementEndpointSecurityPolicy, &cmd) != nil {
+			h.reject(w, r, policy, 400, "invalid_request", "request_body_invalid")
+			return
+		}
+		review := cmd.Action == "review" || cmd.Action == "changes" || cmd.Action == "merge"
+		access := cmd.Action == "request-read" || cmd.Action == "cancel-read"
+		if cmd.ChangesAccount() || cmd.ID != "" || cmd.Login != "" || (policyID == policyReview) != review || (policyID == policyReadRequest) != access {
+			h.reject(w, r, policy, 403, "forbidden", "permission_denied")
+			return
+		}
+		if !h.verifyGitHubAction(w, r, policy, &cmd) {
+			return
+		}
+		cmd.Command.Manager = principal.User.ManagerUserID
+		cmd.Command.ApplicantName = principal.User.Name
+		result, err := h.gitHubCommand(r.Context(), principal.TenantID, principal.UserID, r.Header.Get("Idempotency-Key"), cmd.Command)
+		switch {
+		case errors.Is(err, gov.ErrDenied):
+			h.reject(w, r, policy, 403, "forbidden", "permission_denied")
+		case errors.Is(err, gov.ErrStale):
+			writeError(w, 409, "conflict")
+		case errors.Is(err, gov.ErrInvalid):
+			writeError(w, 400, "invalid_request")
+		case err != nil:
+			writeError(w, 503, "control_unavailable")
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, 200, result)
+		}
+	}
+
+}
+
+func (h *managementHandler) githubAudit(w http.ResponseWriter, r *http.Request) {
+	policy := h.policiesByID[policyGitHubAudit]
+	principal, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok || principal.AccessBundle == nil || !hasTenantWideDataScope(*principal.AccessBundle, PermissionRepositoryConnectionManage) {
+		h.reject(w, r, policy, 403, "forbidden", "permission_denied")
+		return
+	}
+	if !h.allowRate(w, r, policy, principal) {
+		return
+	}
+	params := r.URL.Query()
+	q := gov.AuditQuery{Task: params.Get("task")}
+	for name, dst := range map[string]*int64{"repository_id": &q.Repository, "before": &q.Before, "pull": &q.Pull} {
+		if !params.Has(name) {
+			continue
+		}
+		n, err := strconv.ParseInt(params.Get(name), 10, 64)
+		if len(params[name]) != 1 || err != nil || n <= 0 {
+			h.reject(w, r, policy, 400, "invalid_request", "query_invalid")
+			return
+		}
+		*dst = n
+	}
+	if len(params["task"]) > 1 || !q.Valid() {
+		h.reject(w, r, policy, 400, "invalid_request", "query_invalid")
+		return
+	}
+	if h.gitHubAudit == nil {
+		writeError(w, 503, "control_unavailable")
+		return
+	}
+	page, err := h.gitHubAudit(r.Context(), principal.TenantID, principal.UserID, q)
+	if errors.Is(err, gov.ErrDenied) {
+		h.reject(w, r, policy, 403, "forbidden", "permission_denied")
+		return
+	}
+	if err != nil {
+		writeError(w, 503, "control_unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, page)
+}
+
+func (h *managementHandler) githubReadiness(w http.ResponseWriter, r *http.Request) {
+	h.githubInspection(w, r, policyGitHubReadiness, "pull", h.gitHubReadiness)
+}
+
+func (h *managementHandler) githubSources(w http.ResponseWriter, r *http.Request) {
+	h.githubInspection(w, r, policyGitHubSources, "member_id", h.gitHubSources)
+}
+
+func (h *managementHandler) githubInspection(w http.ResponseWriter, r *http.Request, policyID string, field string, lookup func(context.Context, string, string, int64, int64) (any, error)) {
+	policy := h.policiesByID[policyID]
+	principal, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok {
+		h.reject(w, r, policy, 401, "unauthorized", "principal_missing")
+		return
+	}
+	if !h.allowRate(w, r, policy, principal) {
+		return
+	}
+	q := r.URL.Query()
+	var id, number int64
+	for name, dst := range map[string]*int64{"repository_id": &id, field: &number} {
+		n, err := strconv.ParseInt(q.Get(name), 10, 64)
+		if len(q[name]) != 1 || err != nil || n <= 0 {
+			h.reject(w, r, policy, 400, "invalid_request", "query_invalid")
+			return
+		}
+		*dst = n
+	}
+	if lookup == nil {
+		writeError(w, 503, "control_unavailable")
+		return
+	}
+	data, err := lookup(r.Context(), principal.TenantID, principal.UserID, id, number)
+	if errors.Is(err, gov.ErrDenied) {
+		h.reject(w, r, policy, 403, "forbidden", "permission_denied")
+		return
+	}
+	if err != nil {
+		writeError(w, 409, "unverified")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, data)
+}
+
+func (h *managementHandler) projectsHTTP(w http.ResponseWriter, r *http.Request) {
+	id := projectRead
+	if r.Method == http.MethodPost {
+		id = projectWrite
+	}
+	mine := r.URL.Path == ManagementBasePath+"/my-projects"
+	if mine {
+		if r.Method == "POST" {
+			id = myProjectWrite
+		} else {
+			id = myProjectRead
+		}
+	}
+	policy := h.policiesByID[id]
+	p, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok || p.AccessBundle == nil {
+		writeError(w, 401, "unauthorized")
+		return
+	}
+	if !h.allowRate(w, r, policy, p) {
+		return
+	}
+	if h.projects == nil {
+		writeError(w, 503, "control_unavailable")
+		return
+	}
+	admin := !mine && p.HasPermission(PermissionRepositoryBindingManage) && hasTenantWideDataScope(*p.AccessBundle, PermissionRepositoryBindingManage) && p.HasPermission(PermissionRepositoryConnectionManage) && hasTenantWideDataScope(*p.AccessBundle, PermissionRepositoryConnectionManage)
+	var c *domain.ProjectChange
+	if id == projectWrite || id == myProjectWrite {
+		c = new(domain.ProjectChange)
+		if managementhttp.DecodeStrictJSON(r, policy.ManagementEndpointSecurityPolicy, c) != nil {
+			h.reject(w, r, policy, 400, "invalid_request", "request_body_invalid")
+			return
+		}
+	}
+	if c != nil {
+		if c.Action == "approve" || c.Action == "reject" {
+			writeError(w, 403, "workflow_required")
+			return
+		}
+		c.Manager = p.User.ManagerUserID
+		c.ApplicantName = p.User.Name
+	}
+	if c != nil && (c.Action == "exit" || c.Action == "placement" || c.Action == "auto_placement" || c.Action == "register_node" || c.Action == "remove_node" || c.Action == "pause_node" || c.Action == "resume_node" || len(c.Nodes) > 0) && (!admin || !p.HasPermission(PermissionEnvironmentManage) || !hasTenantWideDataScope(*p.AccessBundle, PermissionEnvironmentManage)) {
+		h.reject(w, r, policy, 403, "forbidden", "project_denied")
+		return
+	}
+	if c != nil && mine && c.Action != "request_upgrade" && c.Action != "request_cloud" && c.Source == "" {
+		writeError(w, 400, "invalid_request")
+		return
+	}
+	if c != nil && mine && c.Action == "tools" {
+		if h.projectTools == nil || !p.HasPermission(PermissionWorkspaceRead) || domain.WorkspaceID(c.Source).Validate() != nil {
+			writeError(w, 403, "forbidden")
+			return
+		}
+		result, e := h.projectTools(r.Context(), p.TenantID, p.UserID, c.Source)
+		if e != nil {
+			writeError(w, 403, "workspace_unavailable")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, result)
+		return
+	}
+	if c != nil && c.Action == "start" && mine {
+		h.startProject(w, r, p, c.Source)
+		return
+	}
+	if c != nil && !mine && c.Action == "revoke" && (!p.HasPermission(PermissionEnvironmentManage) || !hasTenantWideDataScope(*p.AccessBundle, PermissionEnvironmentManage)) {
+		current, e := h.projects.ProjectPlan(r.Context(), p.TenantID, p.UserID, admin, "", nil)
+		if e != nil || !admin {
+			writeError(w, 403, "forbidden")
+			return
+		}
+		for _, a := range current.Requests {
+			if a.ID == c.Source && a.CPU > 0 {
+				writeError(w, 403, "forbidden")
+				return
+			}
+		}
+	}
+	plan, err := h.projects.ProjectPlan(r.Context(), p.TenantID, p.UserID, admin, r.Header.Get("Idempotency-Key"), c)
+	switch {
+	case errors.Is(err, domain.ErrProjectDenied):
+		h.reject(w, r, policy, 403, "forbidden", "project_denied")
+		return
+	case errors.Is(err, domain.ErrProjectConflict):
+		writeError(w, 409, "project_conflict")
+		return
+	case errors.Is(err, domain.ErrInvalid):
+		writeError(w, 400, "invalid_request")
+		return
+	case err != nil:
+		writeError(w, 503, "control_unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if admin && (!p.HasPermission(PermissionControlResourceRead) || !hasTenantWideDataScope(*p.AccessBundle, PermissionControlResourceRead)) {
+		plan.Machines = nil
+	}
+	writeJSON(w, 200, struct {
+		Admin bool
+		domain.ProjectPlan
+	}{admin, plan})
+}
+
+// The caller can only start the fixed standard preset against a currently granted
+// binding. No owner, runtime profile or credential is accepted from the browser.
+func (h *managementHandler) startProject(w http.ResponseWriter, r *http.Request, p identitysdk.Principal, binding string) {
+	ctx := r.Context()
+	plan, err := h.projects.ProjectPlan(ctx, p.TenantID, p.UserID, false, "", nil)
+	if h.stackBinding == nil || err != nil || !plan.Has(p.UserID, binding, time.Now()) {
+		writeError(w, 403, "forbidden")
+		return
+	}
+	machine, ok := plan.Machines[p.UserID]
+	if !ok {
+		writeError(w, 403, "cloud_approval_required")
+		return
+	}
+	b, _, err := h.stackBinding(ctx, p.TenantID, p.UserID, binding)
+	if err != nil {
+		writeError(w, 403, "binding_unavailable")
+		return
+	}
+	hash := sha256.Sum256([]byte(p.TenantID + "\x00" + p.UserID + "\x00" + binding + "\x00" + b.Revision))
+	key := hex.EncodeToString(hash[:16])
+	user := domain.EnvironmentManagementPrincipal{TenantID: p.TenantID, UserID: p.UserID, AuthorizationRevision: p.AuthorizationRevision}
+	name := "Project " + b.RepositoryPath
+	if len(name) > 120 {
+		name = "Project workspace"
+	}
+	now := time.Now().UTC()
+	blueprint, _, err := h.application.CreateEnvironmentBlueprint(ctx, domain.CreateEnvironmentBlueprintRequest{Principal: user, BlueprintID: "bp-" + key, Version: 1, DisplayName: name, RepositoryBindingID: binding, ExecutionProfile: machine.ExecutionProfile, WorkspaceDiskBytes: uint64(machine.VolumeBytes), CodingAgentProvider: "codex-acp", CodingAgentMode: "smart_approve", IdempotencyKey: "bp-" + key, EventID: "bp-" + key, OccurredAt: now})
+	if err != nil {
+		writeError(w, 409, "project_blueprint_unavailable")
+		return
+	}
+	env, _, err := h.application.CreateEnvironment(ctx, domain.CreateEnvironmentRequest{Principal: user, EnvironmentID: "env-" + key, DisplayName: name, BlueprintID: blueprint.BlueprintID, BlueprintVersion: 1, IdempotencyKey: "env-" + key, EventID: "env-" + key, OccurredAt: now})
+	if err != nil {
+		writeError(w, 409, "project_environment_unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"environment": env.EnvironmentID, "workspace": "ws-" + key})
+}

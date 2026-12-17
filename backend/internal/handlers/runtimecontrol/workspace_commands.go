@@ -20,20 +20,20 @@ type WorkspaceCommandCapabilities interface {
 	GenerateWorkspaceIdentity(context.Context, string) (string, error)
 	Reserve(context.Context, domain.Owner, domain.RuntimeSpec) (domain.RuntimeSpec, error)
 	RuntimeForOwner(context.Context, domain.Owner) (domain.RuntimeSpec, domain.RuntimeState, error)
-	SelectRuntimeNode(context.Context, domain.RuntimeResourceRequest, time.Time) (domain.NodeID, error)
+	SelectRuntimeNode(context.Context, domain.Owner, domain.RuntimeResourceRequest, time.Time) (domain.NodeID, error)
 	FindWorkspaceCommand(context.Context, string, string, string) (domain.WorkspaceCommandRecord, bool, error)
 	CreateWorkspaceCommand(context.Context, domain.Owner, domain.Workspace, domain.WorkspaceCommandRecord) (domain.Workspace, bool, error)
 	RequestWorkspaceState(context.Context, string, string, domain.WorkspaceID, domain.WorkspaceCommandRecord, domain.WorkspaceDesiredState, domain.WorkspaceState, bool, time.Time) (domain.Workspace, bool, error)
 	GetWorkspaceForUser(context.Context, string, string, domain.WorkspaceID) (domain.Workspace, error)
 	ListWorkspacesForUser(context.Context, string, string, *domain.WorkspaceID, uint32) ([]domain.Workspace, *domain.WorkspaceID, error)
-	RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error)
+	WorkspaceBindingForUser(context.Context, string, string, string) (domain.RepositoryBinding, error)
 	EnvironmentForUser(context.Context, string, string, string) (domain.Environment, domain.EnvironmentBlueprint, error)
 }
 
 type WorkspaceReconciliationCapabilities interface {
 	ListWorkspacesForReconciliation(context.Context, uint16) ([]domain.WorkspaceReconciliation, error)
 	ApplyWorkspaceObservation(context.Context, string, domain.Workspace, uint64, bool) error
-	RepositoryBinding(context.Context, string, string) (domain.RepositoryBinding, error)
+	WorkspaceBindingForUser(context.Context, string, string, string) (domain.RepositoryBinding, error)
 }
 
 type WorkspaceRuntimePolicyCapabilities interface {
@@ -96,6 +96,9 @@ func ExecuteWorkspaceCommand(
 		mapped := make([]domain.WorkspaceView, 0, len(items))
 		for _, item := range items {
 			value, mapErr := mapWorkspace(ctx, capabilities, tenantID, userID, item)
+			if errors.Is(mapErr, domain.ErrNotFound) {
+				continue
+			}
 			if mapErr != nil {
 				return domain.WorkspaceApplicationResult{}, mapErr
 			}
@@ -129,7 +132,7 @@ func createWorkspace(
 			return domain.WorkspaceApplicationResult{}, err
 		}
 	} else if spec.RepositoryBindingID != "" {
-		binding, err := capabilities.RepositoryBinding(ctx, tenantID, spec.RepositoryBindingID)
+		binding, err := capabilities.WorkspaceBindingForUser(ctx, tenantID, userID, spec.RepositoryBindingID)
 		if err != nil || !binding.Active {
 			return domain.WorkspaceApplicationResult{}, domain.ErrInvalid
 		}
@@ -161,7 +164,7 @@ func createWorkspace(
 		var nodeID domain.NodeID
 		switch policy.RuntimeDriverCapabilities() {
 		case domain.DriverRemoteDocker:
-			nodeID, err = capabilities.SelectRuntimeNode(ctx, resources, now)
+			nodeID, err = capabilities.SelectRuntimeNode(ctx, owner, resources, now)
 			if err != nil {
 				return domain.WorkspaceApplicationResult{}, err
 			}
@@ -214,7 +217,7 @@ func workspaceSpecFromEnvironment(
 	if err != nil || !environment.MatchesActiveBlueprint(blueprint) {
 		return domain.WorkspaceSpec{}, domain.ErrInvalid
 	}
-	binding, err := capabilities.RepositoryBinding(ctx, tenantID, blueprint.RepositoryBindingID)
+	binding, err := capabilities.WorkspaceBindingForUser(ctx, tenantID, userID, blueprint.RepositoryBindingID)
 	if err != nil || !binding.Active || binding.Revision != blueprint.RepositoryBindingRevision {
 		return domain.WorkspaceSpec{}, domain.ErrInvalid
 	}
@@ -245,6 +248,17 @@ func requestWorkspaceState(
 	kind, desired, state, err := requestedWorkspaceState(command.Kind)
 	if err != nil || !command.HasValidCommandEnvelope() {
 		return domain.WorkspaceApplicationResult{}, domain.ErrInvalid
+	}
+	if desired == domain.WorkspaceDesiredReady {
+		current, err := capabilities.GetWorkspaceForUser(ctx, tenantID, userID, command.WorkspaceID)
+		if err != nil {
+			return domain.WorkspaceApplicationResult{}, err
+		}
+		if current.Spec.RepositoryBindingID != "" {
+			if _, err = capabilities.WorkspaceBindingForUser(ctx, tenantID, userID, current.Spec.RepositoryBindingID); err != nil {
+				return domain.WorkspaceApplicationResult{}, err
+			}
+		}
 	}
 	record := domain.WorkspaceCommandRecord{
 		TenantID: tenantID, UserID: userID, CommandID: command.CommandID, WorkspaceID: command.WorkspaceID, Kind: kind,
@@ -282,10 +296,20 @@ func requestedWorkspaceState(command domain.WorkspaceRequestKind) (domain.Worksp
 }
 
 func mapWorkspace(ctx context.Context, capabilities WorkspaceCommandCapabilities, tenantID, userID string, value domain.Workspace) (domain.WorkspaceView, error) {
+	if value.Spec.RepositoryBindingID != "" {
+		if _, err := capabilities.WorkspaceBindingForUser(ctx, tenantID, userID, value.Spec.RepositoryBindingID); err != nil {
+			return domain.WorkspaceView{}, err
+		}
+	}
 	owner := domain.Owner{TenantID: tenantID, UserID: userID, ExecutionProfile: value.Spec.ExecutionProfile}
-	runtime, _, err := capabilities.RuntimeForOwner(ctx, owner)
+	runtime, runtimeState, err := capabilities.RuntimeForOwner(ctx, owner)
 	if err != nil || runtime.OwnerKey != value.OwnerKey {
 		return domain.WorkspaceView{}, domain.ErrInvalid
+	}
+	if value.DesiredState == domain.WorkspaceDesiredDeleted {
+		value.State = domain.WorkspaceDeleting
+	} else if value.State == domain.WorkspaceReady && runtimeState != domain.StateReady {
+		value.State = domain.WorkspaceUnavailable
 	}
 	return domain.WorkspaceView{
 		WorkspaceID: value.WorkspaceID, OwnerKey: value.OwnerKey, Spec: value.Spec, State: value.State,
@@ -356,7 +380,7 @@ func reconcileWorkspace(
 		}
 		return capabilities.ApplyWorkspaceObservation(ctx, item.Owner.UserID, observed, revision, false)
 	}
-	command, err := runtimeWorkspaceCommand(ctx, capabilities, policy, workspace)
+	command, err := runtimeWorkspaceCommand(ctx, capabilities, policy, workspace, item.Owner.UserID)
 	if err != nil {
 		return err
 	}
@@ -397,7 +421,7 @@ func runtimeWorkspaceCommand(
 	ctx context.Context,
 	capabilities WorkspaceReconciliationCapabilities,
 	policy WorkspaceRuntimePolicyCapabilities,
-	workspace domain.Workspace,
+	workspace domain.Workspace, userID string,
 ) (domain.RuntimeWorkspaceCommand, error) {
 	command := domain.RuntimeWorkspaceCommand{CommandID: reconciliationCommandID(workspace), WorkspaceID: workspace.WorkspaceID}
 	switch workspace.DesiredState {
@@ -405,7 +429,7 @@ func runtimeWorkspaceCommand(
 		if workspace.AppliedPolicyRevision == "" || workspace.AppliedPolicyRevision != workspace.PolicyRevision {
 			var repositoryRoute *domain.RuntimeRepositoryRoute
 			if workspace.Spec.RepositoryBindingID != "" {
-				binding, err := capabilities.RepositoryBinding(ctx, workspace.TenantID, workspace.Spec.RepositoryBindingID)
+				binding, err := capabilities.WorkspaceBindingForUser(ctx, workspace.TenantID, userID, workspace.Spec.RepositoryBindingID)
 				if err != nil || !binding.Active {
 					return domain.RuntimeWorkspaceCommand{}, domain.ErrInvalid
 				}

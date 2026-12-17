@@ -185,3 +185,15 @@ func validKeyID(value string) bool {
 		return !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character >= '0' && character <= '9' || character == '-' || character == '_' || character == '.' || character == ':')
 	}) == -1
 }
+
+// SignMemberRequest binds this response to one Node and one outbound poll.
+func (signer *Signer) SignMemberRequest(node, nonce string, body []byte) (string, string, error) {
+	signer.mutex.RLock()
+	defer signer.mutex.RUnlock()
+	if len(signer.privateKey) != ed25519.PrivateKeySize || !validKeyID(signer.keyID) || !strings.HasPrefix(node, "pool-") || strings.ContainsAny(node+nonce, "\r\n") || len(nonce) != 32 || len(body) > 3<<20 {
+		return "", "", errors.New("invalid member exchange")
+	}
+	message := append([]byte("praxis-member-request-v1\n"+node+"\n"+nonce+"\n"), body...)
+	defer clear(message)
+	return signer.keyID, base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer.privateKey, message)), nil
+}
