@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
 )
@@ -128,7 +129,79 @@ func (h *workspaceHandler) revokePersonalDeviceGrant(w http.ResponseWriter, r *h
 		writeError(w, http.StatusNotFound, "device_grant_not_found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"revoked": true, "grantId": in.GrantID})
+	closedWS := h.wsHub.DisconnectByGrant(in.GrantID)
+	writeJSON(w, http.StatusOK, map[string]any{"revoked": true, "grantId": in.GrantID, "disconnectedSockets": closedWS})
+}
+
+type renewPersonalDeviceGrantRequest struct {
+	GrantID    string `json:"grantId"`
+	DeviceID   string `json:"deviceId"`
+	TTLSeconds int64  `json:"ttlSeconds,omitempty"`
+}
+
+func (h *workspaceHandler) renewPersonalDeviceGrant(w http.ResponseWriter, r *http.Request) {
+	p, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok || p.Workload != nil || p.TenantID == "" || p.UserID == "" {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var in renewPersonalDeviceGrantRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || in.GrantID == "" || in.DeviceID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	var ttl time.Duration
+	if in.TTLSeconds > 0 {
+		ttl = time.Duration(in.TTLSeconds) * time.Second
+	}
+	grant, err := h.personalDevices.Renew(in.GrantID, p.TenantID, p.UserID, in.DeviceID, ttl, h.clock.Now())
+	if err != nil {
+		writeError(w, http.StatusForbidden, "device_grant_renew_denied")
+		return
+	}
+	writeJSON(w, http.StatusOK, grant)
+}
+
+func (h *workspaceHandler) servePersonalDeviceWS(w http.ResponseWriter, r *http.Request) {
+	p, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok || p.Workload != nil || p.TenantID == "" || p.UserID == "" {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	sessionID := r.PathValue("sessionId")
+	grantID := r.PathValue("grantId")
+	deviceID := r.PathValue("deviceId")
+	if sessionID == "" || grantID == "" || deviceID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if _, err := h.personalDevices.VerifyTaskAdmission(grantID, p.TenantID, p.UserID, deviceID, "", "", h.clock.Now()); err != nil {
+		writeError(w, http.StatusForbidden, "device_grant_invalid")
+		return
+	}
+	ws, err := h.wsHub.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	conn := &deviceWSConn{
+		hub:       h.wsHub,
+		conn:      ws,
+		tenantID:  p.TenantID,
+		userID:    p.UserID,
+		sessionID: sessionID,
+		grantID:   grantID,
+		deviceID:  deviceID,
+		send:      make(chan []byte, wsSendBufferSize),
+		done:      make(chan struct{}),
+	}
+	if !h.wsHub.register(conn) {
+		conn.closeWithReason(websocket.CloseTryAgainLater, "connection_limit_exceeded")
+		return
+	}
+	go conn.writePump()
+	conn.readPump()
 }
 
 func (h *workspaceHandler) attachPersonalDeviceSession(w http.ResponseWriter, r *http.Request) {

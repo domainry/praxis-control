@@ -154,6 +154,12 @@ func (h *workspaceHandler) createDelegatedJob(w http.ResponseWriter, r *http.Req
 	eff := domain.ComputeEffectiveDelegationPolicy(callerSlice, enterpriseSlice)
 	callerAgentID := resolveCallerID(p, in.CallerAgentID)
 
+	// J04/B09b: Guard content admission — reject prompts containing raw leaked secrets/credentials.
+	if findings := domain.ScanAndRedactSecrets(in.Prompt); len(findings) > 0 {
+		writeError(w, http.StatusForbidden, "guard_admission_denied")
+		return
+	}
+
 	workspaceID := strings.TrimSpace(in.WorkspaceID)
 	executionTargetID := "auto"
 	if strings.EqualFold(strings.TrimSpace(in.TargetEnvironment), "cloud") {

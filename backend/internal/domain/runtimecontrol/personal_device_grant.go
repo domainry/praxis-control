@@ -156,6 +156,39 @@ func (s *PersonalDeviceGrantStore) Revoke(grantID, reason string, now time.Time)
 	return nil
 }
 
+// Renew extends a short-lived personal-device grant for background workers without
+// requiring an active Client browser session (J05). Rejects revoked, expired, or mismatched grants.
+func (s *PersonalDeviceGrantStore) Renew(
+	grantID, tenantID, userID, deviceID string,
+	ttl time.Duration,
+	now time.Time,
+) (PersonalDeviceGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	grant, ok := s.grants[strings.TrimSpace(grantID)]
+	if !ok {
+		return PersonalDeviceGrant{}, ErrDeviceGrantNotFound
+	}
+	if grant.TenantID != tenantID || grant.UserID != userID || grant.DeviceID != deviceID {
+		return PersonalDeviceGrant{}, ErrDeviceGrantNotFound
+	}
+	if grant.Revoked {
+		return PersonalDeviceGrant{}, ErrDeviceGrantRevoked
+	}
+	if !now.UTC().Before(grant.ExpiresAt) {
+		return PersonalDeviceGrant{}, ErrDeviceGrantExpired
+	}
+	if ttl <= 0 {
+		ttl = 4 * time.Hour
+	}
+	if ttl > 24*time.Hour {
+		ttl = 24 * time.Hour
+	}
+	grant.ExpiresAt = now.UTC().Add(ttl)
+	s.grants[grant.GrantID] = grant
+	return grant, nil
+}
+
 // ActiveDevSession tracks an online development machine session that may be attached
 // from multiple authorized devices belonging to the SAME (tenant, user) (C10).
 type ActiveDevSession struct {

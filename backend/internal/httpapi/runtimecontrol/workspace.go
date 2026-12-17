@@ -46,6 +46,7 @@ type workspaceHandler struct {
 	deviceHandoffs  *domain.DeviceSessionHandoffManager
 	delegatedJobs   *domain.DelegatedJobStore
 	poolLifecycle   *poolLifecycleState
+	wsHub           *deviceWSHub
 	allowedOrigins  map[string]struct{}
 	development     bool
 	clock           Clock
@@ -77,6 +78,7 @@ func NewWorkspaceHandler(config Config, authenticator identitysdk.PrincipalAuthe
 		personalDevices: grants, deviceHandoffs: domain.NewDeviceSessionHandoffManager(grants),
 		delegatedJobs:  jobStore,
 		poolLifecycle:  newPoolLifecycleState(),
+		wsHub:          newDeviceWSHub(),
 		allowedOrigins: origins, development: config.Development, clock: clock,
 	}
 	handler.register(http.MethodGet+" "+CodeBasePath+"/config", PermissionWorkspaceRead, http.HandlerFunc(handler.configuration))
@@ -86,7 +88,9 @@ func NewWorkspaceHandler(config Config, authenticator identitysdk.PrincipalAuthe
 	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/grants", PermissionWorkspaceRead, http.HandlerFunc(handler.issuePersonalDeviceGrant))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/grants/verify", PermissionWorkspaceRead, http.HandlerFunc(handler.verifyPersonalDeviceGrant))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/grants/revoke", PermissionWorkspaceRead, http.HandlerFunc(handler.revokePersonalDeviceGrant))
+	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/grants/renew", PermissionWorkspaceRead, http.HandlerFunc(handler.renewPersonalDeviceGrant))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/sessions/attach", PermissionWorkspaceRead, http.HandlerFunc(handler.attachPersonalDeviceSession))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/personal-devices/ws/{sessionId}/{grantId}/{deviceId}", PermissionWorkspaceRead, http.HandlerFunc(handler.servePersonalDeviceWS))
 	handler.register(http.MethodGet+" "+CodeBasePath+"/execution-placement", PermissionWorkspaceRead, http.HandlerFunc(handler.executionPlacement))
 	handler.register(http.MethodGet+" "+CodeBasePath+"/delegated-jobs", PermissionWorkspaceRead, http.HandlerFunc(handler.listDelegatedJobs))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs", PermissionWorkspaceExecute, http.HandlerFunc(handler.createDelegatedJob))
