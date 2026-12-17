@@ -397,9 +397,13 @@ function CreateConnectionDialog({ saved, open, host, t, close, complete }: { sav
       setSubmitting(false);
       return;
     }
-    if (!validHTTPSOrigin(draft.upstreamOrigin.trim().replace(/\/+$/, "")) ||
-        (draft.connectionId.trim() && !validIdentifier(draft.connectionId.trim()))) {
-      setError(new ApiFailure(400, "invalid_request"));
+    if (!validHTTPSOrigin(draft.upstreamOrigin.trim().replace(/\/+$/, ""))) {
+      setError(new ApiFailure(400, "invalid_upstream_origin"));
+      setSubmitting(false);
+      return;
+    }
+    if (draft.connectionId.trim() && !validIdentifier(draft.connectionId.trim())) {
+      setError(new ApiFailure(400, "invalid_connection_id"));
       setSubmitting(false);
       return;
     }
@@ -498,14 +502,14 @@ function CreateConnectionDialog({ saved, open, host, t, close, complete }: { sav
     return q ? repos.filter((r) => r.path.toLowerCase().includes(q) || (r.description ?? "").toLowerCase().includes(q)) : repos;
   }, [repos, repoSearch]);
 
-  return <Dialog open={open} onOpenChange={changeOpen}><DialogContent title={saved ? "同步仓库" : t.text("newConnectionTitle")} description={saved ? saved.connectionId+" · "+saved.upstreamOrigin : t.text("newConnectionDescription")} closeLabel={t.text("close")}><form className="pc-repository-form pc-connect" onSubmit={submit}>
+  return <Dialog open={open} onOpenChange={changeOpen}><DialogContent title={saved ? "同步仓库" : t.text("newConnectionTitle")} description={saved ? saved.connectionId+" · "+saved.upstreamOrigin : t.text("newConnectionDescription")} closeLabel={t.text("close")}><form className="pc-repository-form pc-connect" noValidate onSubmit={submit}>
     <div inert={submitting || Boolean(statusNote)} style={{display: "contents"}}>
     {!saved && <>
     <div className="pc-platform-row">
     <Field label={t.text("provider")} help={draft.provider === "public" ? t.text("publicConnectionHelp") : undefined} htmlFor="pc-new-provider"><Select id="pc-new-provider" value={draft.provider} onChange={(event) => { const provider = event.target.value as GitProvider; const defaults = { github: "https://github.com", gitlab: "https://gitlab.com", gitea: "", public: "" };
       const standard = !draft.upstreamOrigin || draft.upstreamOrigin === defaults[draft.provider];
       setDraft({ ...draft, provider, upstreamOrigin: standard ? defaults[provider] : draft.upstreamOrigin, credentialSecretId: "", credentialGrantId: "" }); setRepos([]); setSelectedRepos(new Set()); }}>{(["github", "gitlab", "gitea", "public"] as GitProvider[]).map((value) => <SelectOption value={value} key={value}>{t.text(value)}</SelectOption>)}</Select></Field>
-    <Field label={t.text("upstreamOrigin")} help={t.text("upstreamOriginHelp")} htmlFor="pc-new-origin"><Input id="pc-new-origin" placeholder="https://" required type="url" maxLength={1024} autoComplete="off" spellCheck={false} value={draft.upstreamOrigin} onChange={(event) => setDraft({ ...draft, upstreamOrigin: event.target.value })} /></Field>
+    <Field label={t.text("upstreamOrigin")} help={t.text("upstreamOriginHelp")} htmlFor="pc-new-origin"><Input id="pc-new-origin" placeholder="https://" required type="url" maxLength={1024} autoComplete="off" spellCheck={false} aria-invalid={error?.code === "invalid_upstream_origin" || undefined} value={draft.upstreamOrigin} onChange={(event) => setDraft({ ...draft, upstreamOrigin: event.target.value })} /></Field>
     </div>
     </>}
     {draft.provider !== "public" && <>
@@ -563,7 +567,7 @@ function CreateConnectionDialog({ saved, open, host, t, close, complete }: { sav
     </>}
     {!saved && <div className="pc-checkbox"><Checkbox id="pc-new-connection-active" checked={draft.active} onCheckedChange={(active) => setDraft({ ...draft, active })} /><span className="praxis-title"><label htmlFor="pc-new-connection-active"><strong>{t.text("enableConnection")}</strong></label><praxis-tip label={t.text("enableConnection")} text={t.text("enableConnectionHelp")} /></span></div>}
     {!saved && <details><summary>{host.locale==="zh-CN"?"高级设置":host.locale==="ja-JP"?"詳細設定":"Advanced settings"}</summary>
-    <Field label={t.text("connectionId")} help={t.text("connectionIdHelp")} htmlFor="pc-new-connection-id"><Input id="pc-new-connection-id" placeholder="留空将自动生成，如 github-org" maxLength={191} autoComplete="off" spellCheck={false} value={draft.connectionId} onChange={(event) => setDraft({ ...draft, connectionId: event.target.value })} /></Field>
+    <Field label={t.text("connectionId")} help={t.text("connectionIdHelp")} htmlFor="pc-new-connection-id"><Input id="pc-new-connection-id" placeholder="留空将自动生成，如 github-org" maxLength={191} autoComplete="off" spellCheck={false} aria-invalid={error?.code === "invalid_connection_id" || undefined} value={draft.connectionId} onChange={(event) => setDraft({ ...draft, connectionId: event.target.value })} /></Field>
 
 </details>}
     </div>
@@ -587,6 +591,11 @@ function CreateBindingDialog({ open, initialConnectionId, host, t, close, comple
   function changeOpen(next: boolean) { if (!next) dismiss(); }
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setSubmitting(true); setError(undefined);
+    if (!draft.connectionId.trim() || !draft.repositoryPath.trim()) {
+      setError(new ApiFailure(400, "invalid_request"));
+      setSubmitting(false);
+      return;
+    }
     try {
       const credentials = await bindingCredentials(host, draft.connectionId, new AbortController().signal);
       const snapshot = JSON.stringify([draft, credentials]);
@@ -598,7 +607,7 @@ function CreateBindingDialog({ open, initialConnectionId, host, t, close, comple
     catch (value) { setError(value instanceof ApiFailure ? value : new ApiFailure(503, "request_failed")); }
     finally { setSubmitting(false); }
   }
-  return <Dialog open={open} onOpenChange={changeOpen}><DialogContent title={t.text("newBindingTitle")} description={t.text("newBindingDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
+  return <Dialog open={open} onOpenChange={changeOpen}><DialogContent title={t.text("newBindingTitle")} description={t.text("newBindingDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" noValidate onSubmit={submit}>
     <Field label={t.text("connectionId")} help={t.text("bindingConnectionHelp")} htmlFor="pc-binding-connection"><praxis-choice config={{ inputId: "pc-binding-connection", label: t.text("connectionId"), value: draft.connectionId, required: true,
       load: signal => connectionOptions(host, signal, true), onPick: connectionId => setDraft({ ...draft, connectionId }) }} /></Field>
     <Field label={t.text("repositoryPath")} help={t.text("repositoryPathHelp")} htmlFor="pc-repository-path"><Input id="pc-repository-path" required maxLength={512} autoComplete="off" spellCheck={false} placeholder="支持 owner/repo 或直接粘贴 Git URL" value={draft.repositoryPath} onChange={(event) => {
@@ -638,7 +647,7 @@ function setupFailure(value: unknown): ApiFailure {
   const status = value instanceof Error && "status" in value && typeof value.status === "number" ? value.status : 503;
   return new ApiFailure(status, "request_failed");
 }
-function repositoryMutationFailure(error: ApiFailure, t: Translator): string { if (error.status === 403) return t.text("repositoryManageForbidden"); if (error.status === 409) return t.text("repositoryConflict"); if (error.status === 429) return t.text("rateLimited"); if (error.status === 400) return t.text("repositoryInvalid"); return t.text("repositoryCreateFailed"); }
+function repositoryMutationFailure(error: ApiFailure, t: Translator): string { if (error.code === "invalid_upstream_origin") return t.text("repositoryOriginInvalid"); if (error.code === "invalid_connection_id") return t.text("repositoryConnectionIdInvalid"); if (error.status === 403) return t.text("repositoryManageForbidden"); if (error.status === 409) return t.text("repositoryConflict"); if (error.status === 429) return t.text("rateLimited"); if (error.status === 400) return t.text("repositoryInvalid"); return t.text("repositoryCreateFailed"); }
 function validIdentifier(value: string): boolean { return /^[\p{L}\p{N}][\p{L}\p{N}_.:-]{0,190}$/u.test(value); }
 
 function GitLifecycleDialog({connection,host,t,close,complete}:{
@@ -685,7 +694,7 @@ function GitLifecycleDialog({connection,host,t,close,complete}:{
     try{
       if(action==="edit"&&!change.edit){
         const target=origin.trim().replace(/\/+$/,"");
-        if(!validHTTPSOrigin(target)) throw new ApiFailure(400,"invalid_request");
+        if(!validHTTPSOrigin(target)) throw new ApiFailure(400,"invalid_upstream_origin");
         if(privateGit){
           if(!host.provisionSecretGrant || !canEdit)throw new ApiFailure(403,"forbidden");
           let githubOAuth;

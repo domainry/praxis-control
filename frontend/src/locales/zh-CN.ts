@@ -96,7 +96,7 @@ export const zhCN: MessageShape = {
   connectionDetailsDescription: "核对服务地址和连接状态。出于安全考虑，已隐藏凭据。", connectionFacts: "连接信息", bindingDetails: "绑定详情",
   bindingDetailsDescription: "核对允许访问的仓库和操作范围。这里不显示代码、令牌和内部地址。", bindingFacts: "访问范围",
   repositoryForbidden: "你没有查看当前租户全部仓库访问资源的权限。", repositoryLoadFailed: "无法加载仓库访问资源。", repositoryManageForbidden: "你没有创建此仓库资源的权限。",
-  repositoryConflict: "该 ID 或仓库绑定已存在，或者所选连接不可用。", repositoryInvalid: "请检查字段。不能填写令牌，仓库范围必须精确。", repositoryCreateFailed: "无法创建仓库资源。",
+  repositoryConflict: "该 ID 或仓库绑定已存在，或者所选连接不可用。", repositoryInvalid: "提交内容未通过校验，请检查平台地址、连接 ID、凭据和仓库范围后重试。", repositoryOriginInvalid: "平台地址无效，请填写以 https:// 开头的完整地址，例如 https://github.com 或 https://gitlab.example.com。", repositoryConnectionIdInvalid: "连接 ID 只能包含字母、数字、点(.)、下划线(_)和连字符(-)，且以字母或数字开头。", repositoryCreateFailed: "无法创建仓库资源。",
   infrastructureEyebrow: "运行实例 连接", infrastructureTitle: "节点与连接状态",
   infrastructureDescription: "工作区无法连接时，依次检查实例是否就绪、节点心跳是否正常以及连接是否可用。",
   infrastructureBoundary: "诊断范围", infrastructureBoundaryDescription: "只能查看与当前企业运行实例相关的状态。不显示节点地址、密钥和内部路由。",

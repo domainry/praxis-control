@@ -97,7 +97,7 @@ export const jaJP: MessageShape = {
   connectionDetailsDescription: "低機密度の接続情報だけを表示し、認証情報の参照と値は意図的に省略します。", connectionFacts: "接続情報", bindingDetails: "バインドの詳細",
   bindingDetailsDescription: "コード、Token、Runtime Endpoint を含まないリポジトリ範囲とアクセス情報です。", bindingFacts: "バインド情報",
   repositoryForbidden: "テナント全体のリポジトリアクセスを表示する権限がありません。", repositoryLoadFailed: "リポジトリアクセスを読み込めませんでした。", repositoryManageForbidden: "このリポジトリリソースを作成する権限がありません。",
-  repositoryConflict: "この ID またはリポジトリバインドは既に存在するか、選択した接続を使用できません。", repositoryInvalid: "入力を確認してください。Token は使用できず、リポジトリ範囲は正確に指定する必要があります。", repositoryCreateFailed: "リポジトリリソースを作成できませんでした。",
+  repositoryConflict: "この ID またはリポジトリバインドは既に存在するか、選択した接続を使用できません。", repositoryInvalid: "入力内容が検証に失敗しました。プラットフォームアドレス、接続 ID、認証情報、リポジトリ範囲を確認して再試行してください。", repositoryOriginInvalid: "プラットフォームアドレスが無効です。https://github.com や https://gitlab.example.com のように https:// で始まる完全なアドレスを入力してください。", repositoryConnectionIdInvalid: "接続 ID には英字、数字、ドット、アンダースコア、ハイフンのみ使用でき、英数字で始める必要があります。", repositoryCreateFailed: "リポジトリリソースを作成できませんでした。",
   infrastructureEyebrow: "Runtime 接続", infrastructureTitle: "インフラストラクチャの状態",
   infrastructureDescription: "ランタイムの状態、ノードの応答、接続状況を確認します。",
   infrastructureBoundary: "テナント単位の診断投影", infrastructureBoundaryDescription: "現在の組織の Runtime から始まる情報だけを返し、グローバルノード、Endpoint、容量、鍵、ルート、Ticket は返しません。",

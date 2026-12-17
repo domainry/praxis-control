@@ -253,7 +253,7 @@ export const enUS = {
   repositoryLoadFailed: "Repository access could not be loaded.",
   repositoryManageForbidden: "You do not have permission to create this repository resource.",
   repositoryConflict: "This ID or repository binding already exists, or the selected connection cannot be used.",
-  repositoryInvalid: "Review the fields. Tokens are not accepted, and repository scope must be exact.",
+  repositoryInvalid: "The submission failed validation. Check the platform address, connection ID, credential, and repository scope, then retry.", repositoryOriginInvalid: "The platform address is invalid. Enter a full address starting with https://, such as https://github.com or https://gitlab.example.com.", repositoryConnectionIdInvalid: "The connection ID can only contain letters, digits, dots, underscores, and hyphens, and must start with a letter or digit.",
   repositoryCreateFailed: "The repository resource could not be created.",
   infrastructureEyebrow: "Runtime connectivity",
   infrastructureTitle: "Infrastructure status",
