@@ -39,6 +39,7 @@ import (
 	"github.com/domainry/praxis-control/internal/httpapi/frontendmodule"
 	runtimehttp "github.com/domainry/praxis-control/internal/httpapi/runtimecontrol"
 	"github.com/domainry/praxis-control/internal/httpapi/tracecontext"
+	"github.com/domainry/praxis-control/internal/observability"
 	monitoringbindings "github.com/domainry/praxis-control/internal/runtimebindings/controlmonitoring"
 	runtimebinding "github.com/domainry/praxis-control/internal/runtimebindings/runtimecontrol"
 	"github.com/domainry/praxis-control/internal/runtimebindings/runtimecontrol/artifactstore"
@@ -300,6 +301,7 @@ func Run(options Options) error {
 		return err
 	}
 	workspaceOperations := runtimehttp.WorkspaceOperations{
+		Placement: repository.ExecutionPlacement,
 		Plugins: func(ctx context.Context, tenant, user string, req runtimehttp.PluginRequest) (json.RawMessage, error) {
 			resolved, err := runtimehandlers.ResolveConversationRuntime(ctx, repository, tenant, user, domain.WorkspaceID(req.Workspace))
 			if err != nil || string(resolved.RuntimeID) != req.Runtime || resolved.TenantID != tenant || resolved.UserID != user {
@@ -375,6 +377,7 @@ func Run(options Options) error {
 	coding.Handle(runtimehttp.CodeBasePath+"/nodes", workspaceAPI)
 	coding.Handle(runtimehttp.CodeBasePath+"/workspaces/command", workspaceAPI)
 	coding.Handle(runtimehttp.CodeBasePath+"/execution-placement", workspaceAPI)
+	coding.Handle(runtimehttp.CodeBasePath+"/execution-placement/", workspaceAPI)
 	coding.Handle(runtimehttp.CodeBasePath+"/personal-devices/", workspaceAPI)
 	coding.Handle(runtimehttp.CodeBasePath+"/delegated-jobs", workspaceAPI)
 	coding.Handle(runtimehttp.CodeBasePath+"/delegated-jobs/", workspaceAPI)
@@ -427,7 +430,7 @@ func Run(options Options) error {
 	mux.Handle("/", application)
 	server := &http.Server{
 		Addr:              net.JoinHostPort(options.BindHost, servicePort),
-		Handler:           tracecontext.WrapW3CTraceparent(mux),
+		Handler:           observability.WrapHTTP("praxis-control", tracecontext.WrapW3CTraceparent(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
