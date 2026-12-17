@@ -73,6 +73,29 @@ type Coordinator struct {
 	runtimes             runtimeResolver
 	nodes                nodeResolver
 	tickets              ticketIssuer
+	wsBroker             *DistributedWSBroker
+}
+
+func (c *Coordinator) AttachWSBroker(broker *DistributedWSBroker) {
+	if c == nil {
+		return
+	}
+	c.mutex.Lock()
+	c.wsBroker = broker
+	c.mutex.Unlock()
+}
+
+func (c *Coordinator) DrainWSConnections() int {
+	if c == nil {
+		return 0
+	}
+	c.mutex.Lock()
+	broker := c.wsBroker
+	c.mutex.Unlock()
+	if broker == nil {
+		return 0
+	}
+	return broker.Drain()
 }
 
 func Open(config Config, runtimes runtimeResolver, nodes nodeResolver, tickets ticketIssuer) (*Coordinator, error) {

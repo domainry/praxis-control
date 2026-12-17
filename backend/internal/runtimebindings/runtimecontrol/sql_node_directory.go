@@ -31,6 +31,14 @@ func (repository *SQLRepository) RuntimeForOwner(ctx context.Context, owner doma
 }
 
 func (repository *SQLRepository) runtimeForOwnerFrom(ctx context.Context, db sqlhost.DBTX, owner domain.Owner) (domain.RuntimeSpec, domain.RuntimeState, error) {
+	spec, state, profile, err := repository.runtimeForUserFrom(ctx, db, owner.TenantID, owner.UserID)
+	if err == nil && profile != owner.ExecutionProfile {
+		return domain.RuntimeSpec{}, "", domain.ErrRuntimeProfileConflict
+	}
+	return spec, state, err
+}
+
+func (repository *SQLRepository) runtimeForUserFrom(ctx context.Context, db sqlhost.DBTX, tenant, user string) (domain.RuntimeSpec, domain.RuntimeState, string, error) {
 	projections := make([]query.Projection, 0, len(runtimeColumns))
 	for _, column := range runtimeColumns {
 		projections = append(projections, qualified("r", column))
@@ -38,20 +46,17 @@ func (repository *SQLRepository) runtimeForOwnerFrom(ctx context.Context, db sql
 	projections = append(projections, qualified("o", "execution_profile"))
 	statement, arguments, err := query.NewSelectBuilder(repository.renderer, runtimeTable).Alias("r").Projections(projections...).
 		Join(ownerRuntimeJoin("r", "o")).Where(query.And(
-		query.EqualValue(query.QualifiedColumn("o", "tenant_id"), owner.TenantID), query.EqualValue(query.QualifiedColumn("o", "user_id"), owner.UserID),
+		query.EqualValue(query.QualifiedColumn("o", "tenant_id"), tenant), query.EqualValue(query.QualifiedColumn("o", "user_id"), user),
 	)).Build()
 	if err != nil {
-		return domain.RuntimeSpec{}, "", err
+		return domain.RuntimeSpec{}, "", "", err
 	}
 	var profile string
 	spec, state, err := scanRuntime(db.QueryRowContext(ctx, statement, arguments...), &profile)
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.RuntimeSpec{}, "", domain.ErrNotFound
+		return domain.RuntimeSpec{}, "", "", domain.ErrNotFound
 	}
-	if err == nil && profile != owner.ExecutionProfile {
-		return domain.RuntimeSpec{}, "", domain.ErrRuntimeProfileConflict
-	}
-	return spec, state, err
+	return spec, state, profile, err
 }
 
 func (repository *SQLRepository) ListNodesForUser(ctx context.Context, tenantID, userID string) ([]protocol.NodeSummary, error) {
@@ -195,8 +200,21 @@ func (repository *SQLRepository) selectProjectNode(items []protocol.NodeSummary,
 	if p.RequireIsolatedKernel {
 		resources.RequireIsolatedKernel = true
 	}
+	quota := domain.TenantResourceQuota{
+		TenantID:              owner.TenantID,
+		RequireIsolatedKernel: resources.RequireIsolatedKernel,
+	}
 	eligible := make([]protocol.NodeSummary, 0, len(items))
 	for _, item := range items {
+		nodeDesc := domain.NodePoolDescriptor{
+			NodeID:              string(item.NodeID),
+			PoolID:              item.Capabilities.Labels["praxis.node_pool_id"],
+			DedicatedTenantID:   item.Capabilities.Labels["praxis.dedicated_tenant_id"],
+			IsolatedKernelReady: item.Capabilities.Labels[domain.RuntimeIsolationTierLabel] == domain.IsolationTierIsolatedKernel,
+		}
+		if domain.MatchNodePoolAffinity(quota, nodeDesc) != nil {
+			continue
+		}
 		if repository.ownsNode(p, owner.TenantID, string(item.NodeID)) && p.PermitsNode(owner.UserID, string(item.NodeID)) {
 			eligible = append(eligible, item)
 		}
