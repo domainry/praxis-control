@@ -3,6 +3,9 @@ package runtimecontrol
 import (
 	"bytes"
 	"net/http"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,9 +21,21 @@ const (
 	wsPingPeriod       = 25 * time.Second
 	wsIdleReapInterval = 30 * time.Second
 	wsIdleMaxAge       = 90 * time.Second
-	wsMaxConnsPerUser  = 8
+	wsMaxConnsPerUser  = 5
 	wsMaxTotalConns    = 4096
 )
+
+func envPositiveInt(name string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
 
 var (
 	wsAppPingPayload = []byte(`{"type":"ping"}`)
@@ -144,8 +159,8 @@ type deviceWSHub struct {
 
 func newDeviceWSHub() *deviceWSHub {
 	h := &deviceWSHub{
-		maxPerUser:      wsMaxConnsPerUser,
-		maxTotal:        wsMaxTotalConns,
+		maxPerUser:      envPositiveInt("PRAXIS_WS_MAX_CONNS_PER_USER", wsMaxConnsPerUser),
+		maxTotal:        envPositiveInt("PRAXIS_WS_MAX_TOTAL_CONNS", wsMaxTotalConns),
 		byUser:          make(map[string]map[*deviceWSConn]struct{}),
 		bySession:       make(map[string]map[*deviceWSConn]struct{}),
 		byGrant:         make(map[string]map[*deviceWSConn]struct{}),
