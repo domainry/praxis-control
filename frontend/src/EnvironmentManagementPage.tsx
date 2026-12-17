@@ -202,13 +202,18 @@ function CreateEnvironmentDialog({ open, initialBlueprintKey, host, blueprints, 
   const selected = active.find((value) => `${value.blueprintId}:${value.version}` === draft.blueprintKey);
   function dismiss() { if (!submitting) { setDraft(newEnvironmentDraft()); setError(undefined); close(); } }
   async function submit(event: React.FormEvent) {
-    event.preventDefault(); if (!selected) return; setSubmitting(true); setError(undefined);
+    event.preventDefault();
+    if (!draft.displayName.trim() || !selected) {
+      setError(new ApiFailure(400, "invalid_request"));
+      return;
+    }
+    setSubmitting(true); setError(undefined);
     try { const result=await createEnvironment(host, { environmentId: draft.environmentId, displayName: draft.displayName, blueprintId: selected.blueprintId, blueprintVersion: selected.version }, createEnvironmentIdempotencyKey("environment")); setDraft(newEnvironmentDraft()); complete((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="launch" ? result : undefined); }
     catch (value) { setError(value instanceof ApiFailure ? value : new ApiFailure(503, "request_failed")); }
     finally { setSubmitting(false); }
   }
-  return <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}><DialogContent title={t.text("createEnvironmentTitle")} description={t.text("createEnvironmentDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" onSubmit={submit}>
-    <Field label={t.text("displayName")} htmlFor="pc-environment-name"><Input id="pc-environment-name" required maxLength={128} autoComplete="off" value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field>
+  return <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}><DialogContent title={t.text("createEnvironmentTitle")} description={t.text("createEnvironmentDescription")} closeLabel={t.text("close")}><form className="pc-repository-form" noValidate onSubmit={submit}>
+    <Field label={t.text("displayName")} htmlFor="pc-environment-name"><Input id="pc-environment-name" required maxLength={128} autoComplete="off" aria-invalid={(error?.status === 400 && !draft.displayName.trim()) || undefined} value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field>
     <Field label={t.text("blueprint")} help={t.text("blueprintSelectionHelp")} htmlFor="pc-environment-blueprint">{active.length > 5 ? <praxis-choice config={{ inputId: "pc-environment-blueprint", label: t.text("blueprint"), value: draft.blueprintKey, required: true,
       options: active.map(item => ({ value: item.blueprintId + ":" + item.version, label: templateName(item), detail: t.bytes(item.workspaceDiskBytes) })),
       onPick: blueprintKey => setDraft({ ...draft, blueprintKey }) }} /> : <Select id="pc-environment-blueprint" required value={draft.blueprintKey} onChange={(event) => setDraft({ ...draft, blueprintKey: event.target.value })}><SelectOption value="">{t.text("selectBlueprint")}</SelectOption>{active.map((value) => <SelectOption key={`${value.blueprintId}:${value.version}`} value={`${value.blueprintId}:${value.version}`}>{templateName(value)}</SelectOption>)}</Select>}</Field>
@@ -230,17 +235,22 @@ function PublishBlueprintDialog({ open, host, t, close, complete }: { open: bool
   const blocked = !!binding && (!suggestion || !!suggestion.blocked);
   function dismiss() { if (!submitting) { setDraft(empty); setError(undefined); close(); } }
   async function submit(event: React.FormEvent) {
-    event.preventDefault(); if (blocked) return; setSubmitting(true); setError(undefined);
+    event.preventDefault(); if (blocked) return;
+    if (!draft.displayName.trim() || !draft.repositoryBindingId.trim() || !Number.isInteger(draft.workspaceDiskGiB) || draft.workspaceDiskGiB < 1) {
+      setError(new ApiFailure(400, "invalid_request"));
+      return;
+    }
+    setSubmitting(true); setError(undefined);
     try { await createEnvironmentBlueprint(host, { ...draft, workspaceDiskBytes: draft.workspaceDiskGiB * 1024 ** 3 }, createEnvironmentIdempotencyKey("blueprint")); setDraft(empty); complete(); }
     catch (value) { setError(value instanceof ApiFailure ? value : new ApiFailure(503, "request_failed")); }
     finally { setSubmitting(false); }
   }
-  return <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}><DialogContent title={t.text("publishBlueprintTitle")} description={t.text("publishBlueprintDescription")} closeLabel={t.text("close")}><form className="pc-repository-form pc-blueprint" onSubmit={submit}>
+  return <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}><DialogContent title={t.text("publishBlueprintTitle")} description={t.text("publishBlueprintDescription")} closeLabel={t.text("close")}><form className="pc-repository-form pc-blueprint" noValidate onSubmit={submit}>
     <BlueprintPicker binding={binding} suggestion={suggestion} value={draft.stack}
       pick={preset => setDraft(cur => ({ ...cur, blueprintId: cur.blueprintId || "bp-"+crypto.randomUUID(), displayName: !cur.displayName || presets.some(p=>p.label+" 研发环境"===cur.displayName) ? preset.label+" 研发环境" : cur.displayName, stack:preset.stack, executionProfile: "standard", workspaceDiskGiB: preset.workspaceDiskGiB, codingAgentProvider: "codex-acp", codingAgentMode: "smart_approve" }))} />
-    <div className="pc-form-section"><span className="praxis-title"><h2>{t.text("blueprintIdentity")}</h2><praxis-tip label={t.text("blueprintIdentity")} text={t.text("immutableBlueprintWarning")} /></span><Field label={t.text("displayName")} htmlFor="pc-blueprint-name"><Input id="pc-blueprint-name" required maxLength={128} value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field></div>
-    <div className="pc-form-section"><h2>{t.text("repositoryAndRuntime")}</h2><Field label={t.text("repositoryBindingId")} htmlFor="pc-blueprint-binding">{host.hasCapability(controlRepositoryReadCapability) ? <praxis-choice config={{ inputId: "pc-blueprint-binding", label: t.text("repositoryBindingId"), value: draft.repositoryBindingId,
-      load: signal => bindingOptions(host, signal), required: true, onPick: repositoryBindingId => setDraft({ ...draft, repositoryBindingId }) }} /> : <Input id="pc-blueprint-binding" required maxLength={191} value={draft.repositoryBindingId} onChange={(event) => setDraft({ ...draft, repositoryBindingId: event.target.value })} />}</Field><Field label={t.text("workspaceDiskGiB")} htmlFor="pc-blueprint-disk"><Input id="pc-blueprint-disk" required type="number" min="1" step="1" value={draft.workspaceDiskGiB} onChange={(event) => setDraft({ ...draft, workspaceDiskGiB: Number(event.target.value) })} /></Field></div>
+    <div className="pc-form-section"><span className="praxis-title"><h2>{t.text("blueprintIdentity")}</h2><praxis-tip label={t.text("blueprintIdentity")} text={t.text("immutableBlueprintWarning")} /></span><Field label={t.text("displayName")} htmlFor="pc-blueprint-name"><Input id="pc-blueprint-name" required maxLength={128} aria-invalid={(error?.status === 400 && !draft.displayName.trim()) || undefined} value={draft.displayName} onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></Field></div>
+    <div className="pc-form-section"><h2>{t.text("repositoryAndRuntime")}</h2><Field label={t.text("repositoryBindingId")} htmlFor="pc-blueprint-binding">{host.hasCapability(controlRepositoryReadCapability) ? <praxis-choice aria-invalid={(error?.status === 400 && !draft.repositoryBindingId.trim()) ? "true" : undefined} config={{ inputId: "pc-blueprint-binding", label: t.text("repositoryBindingId"), value: draft.repositoryBindingId,
+      load: signal => bindingOptions(host, signal), required: true, onPick: repositoryBindingId => setDraft({ ...draft, repositoryBindingId }) }} /> : <Input id="pc-blueprint-binding" required maxLength={191} aria-invalid={(error?.status === 400 && !draft.repositoryBindingId.trim()) || undefined} value={draft.repositoryBindingId} onChange={(event) => setDraft({ ...draft, repositoryBindingId: event.target.value })} />}</Field><Field label={t.text("workspaceDiskGiB")} htmlFor="pc-blueprint-disk"><Input id="pc-blueprint-disk" required type="number" min="1" step="1" aria-invalid={(error?.status === 400 && (!Number.isInteger(draft.workspaceDiskGiB) || draft.workspaceDiskGiB < 1)) || undefined} value={draft.workspaceDiskGiB} onChange={(event) => setDraft({ ...draft, workspaceDiskGiB: Number(event.target.value) })} /></Field></div>
     <div className="pc-form-section"><h2>{t.text("codingAgent")}</h2><Field label={t.text("mode")} htmlFor="pc-blueprint-mode"><Select id="pc-blueprint-mode" value={draft.codingAgentMode} onChange={(event) => setDraft({ ...draft, codingAgentMode: event.target.value as CodingAgentMode })}><SelectOption value="auto">{t.text("auto")}</SelectOption><SelectOption value="approve">{t.text("approve")}</SelectOption><SelectOption value="smart_approve">{t.text("smart_approve")}</SelectOption></Select></Field><Field label={t.text("requestedModelId")} help={t.text("modelLabelHelp")} htmlFor="pc-blueprint-model"><praxis-choice config={{ inputId: "pc-blueprint-model", label: t.text("requestedModelId"), value: draft.requestedModelId, custom: true, load: host.choices?.models, parent: draft.codingAgentProvider, onPick: requestedModelId => setDraft({ ...draft, requestedModelId }) }} /></Field></div>
 <details><summary>{host.locale==="zh-CN"?"高级设置":host.locale==="ja-JP"?"詳細設定":"Advanced settings"}</summary><div className="pc-blueprint-extra">
 <Field label={t.text("blueprintId")} help={t.text("stableIdHelp")} htmlFor="pc-blueprint-id"><Input id="pc-blueprint-id" required maxLength={191} autoComplete="off" value={draft.blueprintId} onChange={(event) => setDraft({ ...draft, blueprintId: event.target.value })} /></Field>
