@@ -156,6 +156,7 @@ func nodeProtocolCommand(value domain.NodeCommand) (protocol.NodeCommand, error)
 		lease := nodeProtocolLease(value.Snapshot.Lease)
 		command := protocol.CreateSnapshotCommand{
 			CommandID: protocol.CommandID(value.Snapshot.CommandID), SnapshotID: protocol.SnapshotID(value.Snapshot.SnapshotID), Lease: lease,
+			Traceparent: value.Snapshot.Traceparent,
 			Checkpoint: protocol.SafeCheckpoint{
 				CheckpointID: value.Snapshot.Checkpoint.CheckpointID,
 				CreatedAt:    protocol.UnixMillis(value.Snapshot.Checkpoint.CreatedAt.UTC().UnixMilli()),
