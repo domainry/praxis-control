@@ -9,6 +9,7 @@ import (
 
 	"github.com/domainry/domainry-foundation/telemetry"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
+	"github.com/domainry/praxis-control/internal/observability"
 )
 
 const (
@@ -29,7 +30,12 @@ func WrapW3CTraceparent(next http.Handler) http.Handler {
 			return
 		}
 		var childTraceparent, tracestate string
-		if values := request.Header.Values(traceparentHeaderName); len(values) == 1 {
+		if active, ok := observability.HTTPTraceFromContext(request.Context()); ok && active.TraceID != "" && active.SpanID != "" {
+			// Reuse the already-exported outer SERVER span ID so downstream spans link directly
+			// to a real span in Tempo instead of a phantom unexported child span ID.
+			childTraceparent = "00-" + active.TraceID + "-" + active.SpanID + "-01"
+			tracestate = sanitizeTracestate(request.Header.Values(tracestateHeaderName))
+		} else if values := request.Header.Values(traceparentHeaderName); len(values) == 1 {
 			if derived, ok := newRandomChildTraceparent(values[0]); ok {
 				childTraceparent = derived
 				tracestate = sanitizeTracestate(request.Header.Values(tracestateHeaderName))
