@@ -296,3 +296,14 @@ func (h *workspaceHandler) runSSHOnboardingAttempt(w http.ResponseWriter, r *htt
 		"credentialsCleared": attempt.CredentialsCleared,
 	})
 }
+
+func (h *workspaceHandler) listCloudPlatformProfiles(w http.ResponseWriter, r *http.Request) {
+	p, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok || p.TenantID == "" {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profiles": domain.ListCloudPlatformProfiles(),
+	})
+}

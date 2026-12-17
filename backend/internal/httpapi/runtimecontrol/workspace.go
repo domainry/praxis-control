@@ -112,6 +112,7 @@ func NewWorkspaceHandler(config Config, authenticator identitysdk.PrincipalAuthe
 	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/alerts/evaluate", PermissionWorkspaceManage, http.HandlerFunc(handler.evaluatePoolAlert))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/migrations/execute", PermissionWorkspaceManage, http.HandlerFunc(handler.executePoolMigration))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/pool/ssh-onboarding", PermissionWorkspaceManage, http.HandlerFunc(handler.runSSHOnboardingAttempt))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/pool/cloud-profiles", PermissionWorkspaceRead, http.HandlerFunc(handler.listCloudPlatformProfiles))
 	handler.mux.HandleFunc("/", func(response http.ResponseWriter, _ *http.Request) {
 		writeError(response, http.StatusNotFound, "not_found")
 	})
