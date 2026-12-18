@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
@@ -25,6 +26,52 @@ type httpSpanContextKey struct{}
 type HTTPTraceContext struct {
 	TraceID string
 	SpanID  string
+}
+
+type httpTenantSlotKey struct{}
+
+// SetHTTPTraceTenantID records the authenticated tenant ID onto the active HTTP trace context.
+func SetHTTPTraceTenantID(ctx context.Context, tenantID string) {
+	if ctx == nil {
+		return
+	}
+	if slot, ok := ctx.Value(httpTenantSlotKey{}).(*string); ok && slot != nil {
+		trimmed := strings.TrimSpace(tenantID)
+		if trimmed != "" && len(trimmed) <= 64 {
+			*slot = trimmed
+		}
+	}
+}
+
+func extractVerifiedBearerTenantID(authHeader string) string {
+	raw := strings.TrimSpace(authHeader)
+	if len(raw) < 8 || !strings.EqualFold(raw[:7], "Bearer ") {
+		return ""
+	}
+	tok := strings.TrimSpace(raw[7:])
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		TenantID string `json:"tenant_id"`
+		TID      string `json:"tid"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	tid := strings.TrimSpace(claims.TenantID)
+	if tid == "" {
+		tid = strings.TrimSpace(claims.TID)
+	}
+	if len(tid) > 64 {
+		return ""
+	}
+	return tid
 }
 
 func HTTPTraceFromContext(ctx context.Context) (HTTPTraceContext, bool) {
@@ -105,6 +152,25 @@ func NewHTTPTracer(serviceName, otlpEndpoint string) *HTTPTracer {
 	return t
 }
 
+
+var (
+	globalOTLPDropped      atomic.Int64
+	globalOTLPExportFailed atomic.Int64
+)
+
+// WriteOTLPMetrics appends low-cardinality OpenMetrics counters for OTLP queue drops and export failures.
+func WriteOTLPMetrics(buf *bytes.Buffer, service string) {
+	if buf == nil {
+		return
+	}
+	buf.WriteString("# HELP praxis_service_otlp_spans_dropped_total Total OTLP spans dropped due to full exporter queue.\n")
+	buf.WriteString("# TYPE praxis_service_otlp_spans_dropped_total counter\n")
+	buf.WriteString("praxis_service_otlp_spans_dropped_total{service=\"" + service + "\"} " + strconv.FormatInt(globalOTLPDropped.Load(), 10) + "\n")
+	buf.WriteString("# HELP praxis_service_otlp_export_failed_total Total OTLP span export requests failed or rejected by collector.\n")
+	buf.WriteString("# TYPE praxis_service_otlp_export_failed_total counter\n")
+	buf.WriteString("praxis_service_otlp_export_failed_total{service=\"" + service + "\"} " + strconv.FormatInt(globalOTLPExportFailed.Load(), 10) + "\n")
+}
+
 func (t *HTTPTracer) ExportedCount() int64 { return t.exported.Load() }
 func (t *HTTPTracer) DroppedCount() int64  { return t.dropped.Load() }
 
@@ -124,17 +190,20 @@ func (t *HTTPTracer) drain() {
 		payload, err := t.encode(sp)
 		if err != nil {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 			continue
 		}
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, t.endpoint+"/v1/traces", bytes.NewReader(payload))
 		if err != nil {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := t.client.Do(req)
 		if err != nil {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 			continue
 		}
 		_ = resp.Body.Close()
@@ -142,6 +211,7 @@ func (t *HTTPTracer) drain() {
 			t.exported.Add(1)
 		} else {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 		}
 	}
 }
@@ -289,15 +359,18 @@ func WrapHTTPWithTracer(tracer *HTTPTracer, next http.Handler) http.Handler {
 		tp := "00-" + traceID + "-" + spanID + "-01"
 		w.Header().Set("Traceparent", tp)
 
+		tenantSlot := new(string)
 		ctx := context.WithValue(r.Context(), httpSpanContextKey{}, HTTPTraceContext{TraceID: traceID, SpanID: spanID})
+		ctx = context.WithValue(ctx, httpTenantSlotKey{}, tenantSlot)
 		req := r.WithContext(ctx)
 		req.Header.Set("Traceparent", tp)
 
+		rawPath := r.URL.Path
 		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
 		started := time.Now().UTC()
 		next.ServeHTTP(cw, req)
 		durMs := time.Since(started).Milliseconds()
-		routeTemplate := normalizeRouteTemplate(r.URL.Path)
+		routeTemplate := normalizeRouteTemplate(rawPath)
 
 		if !skipAccessBizLogPath(r.URL.Path) {
 			svcName := "praxis-service"
@@ -332,11 +405,16 @@ func WrapHTTPWithTracer(tracer *HTTPTracer, next http.Handler) http.Handler {
 			LogBizEvent(req.Context(), nil, lvl, svcName, event, fields)
 		}
 
+		tenantID := strings.TrimSpace(*tenantSlot)
+		if tenantID == "" && cw.status < 400 {
+			tenantID = extractVerifiedBearerTenantID(r.Header.Get("Authorization"))
+		}
+
+		if len(tenantID) > 64 {
+			tenantID = ""
+		}
+
 		if tracer != nil && tracer.endpoint != "" {
-			tenantID := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
-			if len(tenantID) > 64 {
-				tenantID = ""
-			}
 			sp := otlpHTTPSpan{
 				TraceID:      traceID,
 				SpanID:       spanID,
@@ -352,7 +430,15 @@ func WrapHTTPWithTracer(tracer *HTTPTracer, next http.Handler) http.Handler {
 			select {
 			case tracer.queue <- sp:
 			default:
-				tracer.dropped.Add(1)
+				globalOTLPDropped.Add(1)
+				dropped := tracer.dropped.Add(1)
+				if dropped == 1 || dropped%100 == 0 {
+					LogBizEvent(req.Context(), nil, slog.LevelWarn, tracer.serviceName, "otlp.span.dropped", map[string]any{
+						"span_name":     sp.Name,
+						"dropped_total": dropped,
+						"reason":        "exporter_queue_full",
+					})
+				}
 			}
 		}
 	})

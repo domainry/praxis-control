@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
+	"github.com/domainry/praxis-control/internal/observability"
 )
 
 var ErrRuntimeAssignmentSuperseded = fmt.Errorf("runtime revision superseded: %w", ErrRuntimeNotFound)
@@ -200,7 +202,7 @@ func ProcessNodeHeartbeat(
 	if err != nil {
 		return domain.NodeHeartbeatResult{}, err
 	}
-	for _, renewal := range renewalCommands(request, missing, now) {
+	for _, renewal := range renewalCommands(ctx, request, missing, now) {
 		lease := renewal.Runtime.Lease
 		if !retired[lease.RuntimeID] && superseded[lease.RuntimeID] != lease.FencingRevision {
 			durableCommands = append(durableCommands, renewal)
@@ -418,7 +420,66 @@ func buildDurableNodeCommand(
 	return domain.NodeCommand{Kind: domain.NodeCommandRuntime, Runtime: value}, nil
 }
 
-func renewalCommands(request domain.NodeHeartbeatRequest, missing []domain.RuntimeSpec, now time.Time) []domain.NodeCommand {
+type missingRenewalKey struct {
+	nodeID    domain.NodeID
+	runtimeID domain.RuntimeID
+	revision  uint64
+}
+
+type missingRenewalState struct {
+	attempts    int
+	nextAttempt time.Time
+	lastLogged  time.Time
+}
+
+var (
+	missingRenewalMu    sync.Mutex
+	missingRenewalCache = map[missingRenewalKey]*missingRenewalState{}
+)
+
+const maxMissingRenewalAttempts = 3
+
+func allowMissingRenewal(ctx context.Context, nodeID domain.NodeID, assignment domain.RuntimeSpec, now time.Time) bool {
+	key := missingRenewalKey{nodeID: nodeID, runtimeID: assignment.RuntimeID, revision: assignment.FencingRevision}
+	missingRenewalMu.Lock()
+	defer missingRenewalMu.Unlock()
+	st, ok := missingRenewalCache[key]
+	if !ok {
+		missingRenewalCache[key] = &missingRenewalState{
+			attempts:    1,
+			nextAttempt: now.Add(30 * time.Second),
+		}
+		return true
+	}
+	if st.attempts >= maxMissingRenewalAttempts {
+		if now.Sub(st.lastLogged) >= 5*time.Minute {
+			st.lastLogged = now
+			observability.LogBizEvent(ctx, nil, slog.LevelWarn, "praxis-control", "runtime.renewal.missing_unrecoverable", map[string]any{
+				"node_id":          string(nodeID),
+				"runtime_id":       string(assignment.RuntimeID),
+				"fencing_revision": assignment.FencingRevision,
+				"attempts":         st.attempts,
+				"outcome":          "suppressed",
+			})
+		}
+		return false
+	}
+	if now.Before(st.nextAttempt) {
+		return false
+	}
+	st.attempts++
+	backoff := time.Duration(30<<uint(st.attempts-1)) * time.Second
+	st.nextAttempt = now.Add(backoff)
+	return true
+}
+
+func clearMissingRenewal(nodeID domain.NodeID, runtimeID domain.RuntimeID, revision uint64) {
+	missingRenewalMu.Lock()
+	delete(missingRenewalCache, missingRenewalKey{nodeID: nodeID, runtimeID: runtimeID, revision: revision})
+	missingRenewalMu.Unlock()
+}
+
+func renewalCommands(ctx context.Context, request domain.NodeHeartbeatRequest, missing []domain.RuntimeSpec, now time.Time) []domain.NodeCommand {
 	now = now.UTC()
 	commands := make([]domain.NodeCommand, 0, len(request.ActiveLeases)+len(missing))
 	issuedAt := now.Truncate(30 * time.Second)
@@ -427,6 +488,10 @@ func renewalCommands(request domain.NodeHeartbeatRequest, missing []domain.Runti
 		digest := sha256.Sum256([]byte("praxis-runtime-lease-renewal-v1\x00" + string(request.NodeID) + "\x00" + string(runtimeID) + "\x00" +
 			strconv.FormatUint(revision, 10) + "\x00" + strconv.FormatInt(issuedAt.UnixMilli(), 10)))
 		identifier := base64.RawURLEncoding.EncodeToString(digest[:18])
+		_, tp := domain.WithDerivedTraceparent(ctx, "")
+		if tp == "" {
+			tp = domain.NewRootTraceparent()
+		}
 		commands = append(commands, domain.NodeCommand{
 			Kind: domain.NodeCommandRuntime,
 			Runtime: domain.RuntimeNodeCommand{
@@ -435,16 +500,20 @@ func renewalCommands(request domain.NodeHeartbeatRequest, missing []domain.Runti
 					LeaseID: "lease_" + identifier, OwnerKey: ownerKey, RuntimeID: runtimeID,
 					NodeID: request.NodeID, FencingRevision: revision, IssuedAt: issuedAt, ExpiresAt: expiresAt,
 				},
+				Traceparent: tp,
 			},
 		})
 	}
 	for _, lease := range request.ActiveLeases {
+		clearMissingRenewal(request.NodeID, lease.RuntimeID, lease.FencingRevision)
 		if !lease.ExpiresAt.After(now.Add(time.Minute)) {
 			issue(lease.RuntimeID, lease.OwnerKey, lease.FencingRevision)
 		}
 	}
 	for _, assignment := range missing {
-		issue(assignment.RuntimeID, assignment.OwnerKey, assignment.FencingRevision)
+		if allowMissingRenewal(ctx, request.NodeID, assignment, now) {
+			issue(assignment.RuntimeID, assignment.OwnerKey, assignment.FencingRevision)
+		}
 	}
 	return commands
 }
