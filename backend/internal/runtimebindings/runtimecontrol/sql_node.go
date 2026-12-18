@@ -234,6 +234,30 @@ func (repository *SQLRepository) CommitNodeHeartbeat(ctx context.Context, value 
 	if err != nil || changed != 1 {
 		return nil, handlers.ErrNodeAuthentication
 	}
+	const missingRuntimeReconcileWindow = 10 * time.Minute
+	staleCutoffMs := value.ObservedAt.UTC().Add(-missingRuntimeReconcileWindow).UnixMilli()
+	for id, spec := range candidates {
+		staleStmt, staleArgs, err := query.NewUpdateBuilder(repository.renderer, runtimeTable).
+			Set("state", string(domain.StateFailed)).
+			Set("updated_at_ms", value.ObservedAt.UTC().UnixMilli()).
+			Where(query.And(
+				query.Equal("tenant_id", spec.TenantID),
+				query.Equal("runtime_id", string(spec.RuntimeID)),
+				query.Equal("node_id", string(value.NodeID)),
+				query.Equal("state", string(domain.StateReady)),
+				query.LessThanOrEqual("observed_at_ms", staleCutoffMs),
+			)).Build()
+		if err != nil {
+			return nil, err
+		}
+		staleRes, err := transaction.ExecContext(ctx, staleStmt, staleArgs...)
+		if err != nil {
+			return nil, err
+		}
+		if staleChanged, _ := staleRes.RowsAffected(); staleChanged > 0 {
+			delete(candidates, id)
+		}
+	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, err
 	}
