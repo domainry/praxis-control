@@ -196,3 +196,61 @@ func startMemberPolls(t *testing.T, ctx context.Context, registry *runtimeconnec
 		}
 	}
 }
+
+// The SDK owns the loopback signing key. Return the coordinator's connections
+// over a private pipe only after checking each Identity request's holder.
+func TestDeckWorkspaceWire(t *testing.T) {
+	if os.Getenv("PRAXIS_DECK_CONTROL_TEST") == "" {
+		t.Skip("run test-deck-relay.sh")
+	}
+	var in struct {
+		Origin, NodeKey, NodeProof, SDKProof, BrowserProof string
+		Parent                                             protocol.RuntimeAccess
+	}
+	if json.NewDecoder(os.Stdin).Decode(&in) != nil || !strings.HasPrefix(in.Origin, "http://127.0.0.1:") || in.SDKProof == in.BrowserProof {
+		t.Fatal("invalid Deck wire input")
+	}
+	now := time.Now().UTC()
+	expiry := time.UnixMilli(int64(in.Parent.ExpiresAt))
+	conn := runtimeconnections.Connection{
+		Driver: domain.DriverRemoteDocker, TenantID: "tenant-a", UserID: "user-a", ExecutionProfile: "standard", RuntimeID: "runtime-a", NodeID: "pool-wire",
+		Endpoint: "praxis-node://member", AccessToken: in.Parent.Token, AccessExpiresAt: expiry,
+		ControlToken: "control", ControlExpiresAt: expiry, RuntimeKeyThumbprint: "launch-a", FencingRevision: 1,
+		PrincipalAccessToken: "principal", PrincipalExpiresAt: expiry, AuthorizationRevision: "revision-a", SupportsEncryptedRelay: true,
+	}
+	reg := domain.NodeRegistration{NodeID: "pool-wire", PublicKey: in.NodeKey, RegistrationIssuedAt: now}
+	issuer := &ticketStub{owner: conn, now: now}
+	c, err := Open(Config{PublicOrigin: in.Origin, Development: true}, runtimeStub{conn}, nodeStub{reg}, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(proof string) protocol.WorkspaceConnection {
+		grant, err := c.IssueWorkspaceConnection(t.Context(), now, "tenant-a", "user-a", "workspace-a", "runtime-a", proof)
+		if err != nil || grant.Relay == nil {
+			t.Fatalf("workspace connection failed: %v", err)
+		}
+		return grant
+	}
+	sdk, browser := issue(in.SDKProof), issue(in.BrowserProof)
+	commands, err := c.RelayCommands(t.Context(), reg, []domain.RuntimeConnection{conn}, time.Now())
+	if err != nil || len(commands) != 1 || len(issuer.requests) != 3 {
+		t.Fatal("expected one tunnel and two client tickets")
+	}
+	tunnel := commands[0].Relay.Access
+	if sdk.Relay.Scope.RouteID != tunnel.Scope.RouteID || browser.Relay.Scope != sdk.Relay.Scope || browser.Relay.FrameKey != sdk.Relay.FrameKey || browser.Access.Token != sdk.Access.Token {
+		t.Fatal("workspace grants differ")
+	}
+	for i, proof := range []string{in.NodeProof, in.SDKProof, in.BrowserProof} {
+		req := issuer.requests[i]
+		purpose := clientPurpose
+		if i == 0 {
+			purpose = nodeTunnelPurpose
+		}
+		if req.Purpose != purpose || req.ProofKeyThumbprint != proof || req.RouteID != tunnel.Scope.RouteID {
+			t.Fatal("incorrect Identity ticket binding")
+		}
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"sdk": sdk, "browser": browser, "nodeEndpoint": tunnel.Endpoint}); err != nil {
+		t.Fatal(err)
+	}
+}

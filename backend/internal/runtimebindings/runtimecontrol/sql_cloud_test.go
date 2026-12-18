@@ -115,6 +115,19 @@ func exercisePersonalMachines(t *testing.T, r *SQLRepository) {
 	if e != nil || home.Spec.RepositoryBindingID != "" || home.OwnerKey != s.OwnerKey || home.Spec.ExecutionProfile != "large" {
 		t.Fatal("home directory", e)
 	}
+	placement, err := r.ExecutionPlacement(ctx, owner.TenantID, owner.UserID, "", time.Now())
+	if err != nil || placement.WorkspaceID != home.WorkspaceID || placement.State != "starting" || s.NodeID != "" {
+		t.Fatalf("Kubernetes placement %+v: %v", placement, err)
+	}
+	if _, err := r.ExecutionPlacement(ctx, owner.TenantID, "other-user", home.WorkspaceID, time.Now()); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another member could select home: %v", err)
+	}
+	if _, err := r.ExecutionPlacement(ctx, "other-tenant", owner.UserID, home.WorkspaceID, time.Now()); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another tenant could select home: %v", err)
+	}
+	if empty, err := r.ExecutionPlacement(ctx, owner.TenantID, "other-user", "", time.Now()); err != nil || empty.State != "" {
+		t.Fatalf("member without a runtime: %+v, %v", empty, err)
+	}
 	change("dev", "request_cloud", "", false, domain.ErrProjectConflict)
 }
 

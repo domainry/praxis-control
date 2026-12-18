@@ -22,6 +22,8 @@ github.com/domainry/praxis-identity-sdk v0.1.4 h1:OBFt1KJ6jF1H4Gge0vDdEYF5mEzt/e
 github.com/domainry/praxis-identity-sdk v0.1.4/go.mod h1:UvF6KF+C9SYZlw6oxwu/MqRJ2r2s3YhRUxe5Hd198lQ=
 github.com/domainry/praxis-protocol/go/v9 v9.6.0 h1:LbWp6jUPmZuaaltwPoKfFErcQUbDfNe6gYQU4B/RGbQ=
 github.com/domainry/praxis-protocol/go/v9 v9.6.0/go.mod h1:zN+ttx52XlvCpbQ6PiQybK6Zv27ehNV7p0iKWmbroZQ=
+github.com/domainry/praxis-protocol/go/v9 v9.6.1-0.20261217163123-787c634fa150 h1:c2SqsdWMo/tp0vcqe5aTsfoPJWz+HfS+nBo5sN4D0nI=
+github.com/domainry/praxis-protocol/go/v9 v9.6.1-0.20261217163123-787c634fa150/go.mod h1:zN+ttx52XlvCpbQ6PiQybK6Zv27ehNV7p0iKWmbroZQ=
 github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/emicklei/go-restful/v3 v3.13.0 h1:C4Bl2xDndpU6nJ4bc1jXd+uTmYPVUwkD6bFY/oTyCes=

@@ -8,7 +8,7 @@ require (
 	github.com/domainry/domainry-monitoring-sdk v0.2.10
 	github.com/domainry/domainry-orm v0.1.37
 	github.com/domainry/praxis-identity-sdk v0.1.4
-	github.com/domainry/praxis-protocol/go/v9 v9.6.0
+	github.com/domainry/praxis-protocol/go/v9 v9.6.1-0.20261217163123-787c634fa150
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/jackc/pgx/v5 v5.10.0
 	k8s.io/api v0.37.3
@@ -95,5 +95,3 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
-
-replace github.com/domainry/praxis-protocol/go/v9 => ../../praxis-protocol/go

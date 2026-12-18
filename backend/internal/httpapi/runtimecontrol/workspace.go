@@ -25,6 +25,7 @@ const (
 )
 
 type WorkspaceOperations struct {
+	Placement     func(context.Context, string, string, domain.WorkspaceID, time.Time) (domain.ExecutionPlacement, error)
 	Plugins       PluginOperation
 	Configuration func() protocol.ControlConfiguration
 	Nodes         func(context.Context, string, string) (protocol.NodeList, error)
@@ -32,7 +33,7 @@ type WorkspaceOperations struct {
 }
 
 func (operations WorkspaceOperations) validate() error {
-	if operations.Configuration == nil || operations.Nodes == nil || operations.Execute == nil {
+	if operations.Placement == nil || operations.Configuration == nil || operations.Nodes == nil || operations.Execute == nil {
 		return errors.New("Workspace operations are required")
 	}
 	return nil
@@ -92,6 +93,7 @@ func NewWorkspaceHandler(config Config, authenticator identitysdk.PrincipalAuthe
 	handler.register(http.MethodPost+" "+CodeBasePath+"/personal-devices/sessions/attach", PermissionWorkspaceRead, http.HandlerFunc(handler.attachPersonalDeviceSession))
 	handler.register(http.MethodGet+" "+CodeBasePath+"/personal-devices/ws/{sessionId}/{grantId}/{deviceId}", PermissionWorkspaceRead, http.HandlerFunc(handler.servePersonalDeviceWS))
 	handler.register(http.MethodGet+" "+CodeBasePath+"/execution-placement", PermissionWorkspaceRead, http.HandlerFunc(handler.executionPlacement))
+	handler.register(http.MethodGet+" "+CodeBasePath+"/execution-placement/{workspaceId}", PermissionWorkspaceRead, http.HandlerFunc(handler.executionPlacement))
 	handler.register(http.MethodGet+" "+CodeBasePath+"/delegated-jobs", PermissionWorkspaceRead, http.HandlerFunc(handler.listDelegatedJobs))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs", PermissionWorkspaceExecute, http.HandlerFunc(handler.createDelegatedJob))
 	handler.register(http.MethodPost+" "+CodeBasePath+"/delegated-jobs/poll", PermissionWorkspaceExecute, http.HandlerFunc(handler.pollDelegatedJob))

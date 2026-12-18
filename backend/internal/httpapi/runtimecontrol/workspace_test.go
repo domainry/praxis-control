@@ -132,7 +132,9 @@ func (stub *workspaceHTTPStub) Execute(_ context.Context, tenantID, userID strin
 }
 
 func workspaceHTTPOperations(stub *workspaceHTTPStub) WorkspaceOperations {
-	return WorkspaceOperations{Configuration: stub.Configuration, Nodes: stub.Nodes, Execute: stub.Execute}
+	return WorkspaceOperations{Placement: func(context.Context, string, string, domain.WorkspaceID, time.Time) (domain.ExecutionPlacement, error) {
+		return domain.ExecutionPlacement{}, nil
+	}, Configuration: stub.Configuration, Nodes: stub.Nodes, Execute: stub.Execute}
 }
 
 func workspacePrincipal(permission string) identitysdk.Principal {

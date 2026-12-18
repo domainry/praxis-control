@@ -151,6 +151,14 @@ func TestCloudCapacityRace(t *testing.T) {
 			if _, _, e := r.RuntimeForOwner(ctx, o); e != nil {
 				t.Fatal("pause interrupted existing owner", e)
 			}
+			target, e := r.ExecutionPlacement(ctx, tenant, o.UserID, "", now)
+			if e != nil || target.State != "sleeping" || target.WorkspaceID == "" {
+				t.Fatalf("paused node lost its sleeping assignment: %+v, %v", target, e)
+			}
+			stale, e := r.ExecutionPlacement(ctx, tenant, o.UserID, target.WorkspaceID, now.Add(domain.NodeHeartbeatFreshness+time.Minute))
+			if e != nil || stale.State != "unavailable" || stale.WorkspaceID != target.WorkspaceID {
+				t.Fatalf("stale node allowed fallback: %+v, %v", stale, e)
+			}
 			continue
 		}
 		spec := monitoringRemoteSpec(tenant, "runtime-"+o.UserID, "owner-"+o.UserID, node)

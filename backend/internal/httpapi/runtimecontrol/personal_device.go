@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	domain "github.com/domainry/praxis-control/internal/domain/runtimecontrol"
+	"github.com/gorilla/websocket"
 )
 
 type issuePersonalDeviceGrantRequest struct {
@@ -43,10 +43,18 @@ type attachPersonalDeviceSessionRequest struct {
 	OpenNew   bool   `json:"openNew,omitempty"`
 }
 
+func localExecutionAllowed() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("PRAXIS_ALLOW_LOCAL_EXECUTION")), "false")
+}
+
 func (h *workspaceHandler) issuePersonalDeviceGrant(w http.ResponseWriter, r *http.Request) {
 	p, ok := identitysdk.PrincipalFromContext(r.Context())
 	if !ok || p.Workload != nil || p.TenantID == "" || p.UserID == "" {
 		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if !localExecutionAllowed() {
+		writeError(w, http.StatusForbidden, "local_execution_disabled")
 		return
 	}
 	var in issuePersonalDeviceGrantRequest
@@ -82,6 +90,10 @@ func (h *workspaceHandler) verifyPersonalDeviceGrant(w http.ResponseWriter, r *h
 	p, ok := identitysdk.PrincipalFromContext(r.Context())
 	if !ok || p.Workload != nil || p.TenantID == "" || p.UserID == "" {
 		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if !localExecutionAllowed() {
+		writeError(w, http.StatusForbidden, "local_execution_disabled")
 		return
 	}
 	var in verifyPersonalDeviceGrantRequest
@@ -145,6 +157,10 @@ func (h *workspaceHandler) renewPersonalDeviceGrant(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if !localExecutionAllowed() {
+		writeError(w, http.StatusForbidden, "local_execution_disabled")
+		return
+	}
 	var in renewPersonalDeviceGrantRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -168,6 +184,10 @@ func (h *workspaceHandler) servePersonalDeviceWS(w http.ResponseWriter, r *http.
 	p, ok := identitysdk.PrincipalFromContext(r.Context())
 	if !ok || p.Workload != nil || p.TenantID == "" || p.UserID == "" {
 		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if !localExecutionAllowed() {
+		writeError(w, http.StatusForbidden, "local_execution_disabled")
 		return
 	}
 	sessionID := r.PathValue("sessionId")
@@ -210,6 +230,10 @@ func (h *workspaceHandler) attachPersonalDeviceSession(w http.ResponseWriter, r 
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if !localExecutionAllowed() {
+		writeError(w, http.StatusForbidden, "local_execution_disabled")
+		return
+	}
 	var in attachPersonalDeviceSessionRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -238,16 +262,34 @@ func (h *workspaceHandler) executionPlacement(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	nodes, err := h.operations.Nodes(r.Context(), p.TenantID, p.UserID)
-	if err != nil {
-		// B01/JT03: Never silently fall back to local execution when cloud placement query fails.
+	requested := domain.WorkspaceID(r.PathValue("workspaceId"))
+	if requested != "" && requested.Validate() != nil {
+		writeError(w, http.StatusBadRequest, "invalid_workspace")
+		return
+	}
+	target, err := h.operations.Placement(r.Context(), p.TenantID, p.UserID, requested, h.clock.Now())
+	if errors.Is(err, domain.ErrProjectDenied) || errors.Is(err, domain.ErrNotFound) {
+		writeError(w, http.StatusForbidden, "workspace_unavailable")
+		return
+	}
+	if err != nil || (requested != "" && target.WorkspaceID != requested) {
 		writeError(w, http.StatusServiceUnavailable, "placement_unavailable")
 		return
 	}
-	hasCloud := len(nodes.Items) > 0
-	allowLocal := !strings.EqualFold(strings.TrimSpace(os.Getenv("PRAXIS_ALLOW_LOCAL_EXECUTION")), "false")
+	hasCloud := target.State != ""
+	allowLocal := localExecutionAllowed()
 	mode := "cloud"
 	reason := "企业已分配云端开发资源，默认进入云端工作区"
+	switch target.State {
+	case "unavailable":
+		reason = "云端开发机暂不可用，请联系管理员"
+	case "sleeping":
+		reason = "云端开发机正在休眠，使用时需唤醒"
+	case "starting":
+		reason = "云端工作区正在启动"
+	case "stopping":
+		reason = "云端工作区正在停止"
+	}
 	if !hasCloud {
 		if allowLocal {
 			mode = "local"
@@ -258,6 +300,8 @@ func (h *workspaceHandler) executionPlacement(w http.ResponseWriter, r *http.Req
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"workspaceId":     target.WorkspaceID,
+		"cloudState":      target.State,
 		"mode":            mode,
 		"allowLocal":      allowLocal,
 		"hasCloudRuntime": hasCloud,
