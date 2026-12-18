@@ -488,7 +488,13 @@ func renewalCommands(ctx context.Context, request domain.NodeHeartbeatRequest, m
 		digest := sha256.Sum256([]byte("praxis-runtime-lease-renewal-v1\x00" + string(request.NodeID) + "\x00" + string(runtimeID) + "\x00" +
 			strconv.FormatUint(revision, 10) + "\x00" + strconv.FormatInt(issuedAt.UnixMilli(), 10)))
 		identifier := base64.RawURLEncoding.EncodeToString(digest[:18])
-		_, tp := domain.WithDerivedTraceparent(ctx, "")
+		tp := ""
+		if tc, ok := observability.HTTPTraceFromContext(ctx); ok && len(tc.TraceID) == 32 && len(tc.SpanID) == 16 {
+			tp = "00-" + tc.TraceID + "-" + tc.SpanID + "-01"
+		}
+		if tp == "" {
+			tp = domain.TraceparentFromContext(ctx)
+		}
 		if tp == "" {
 			tp = domain.NewRootTraceparent()
 		}
