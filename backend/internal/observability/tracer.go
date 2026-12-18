@@ -153,6 +153,7 @@ func (t *Tracer) Emit(span Span) {
 	case t.queue <- span:
 	default:
 		t.dropped.Add(1)
+		globalOTLPDropped.Add(1)
 	}
 }
 
@@ -178,17 +179,20 @@ func (t *Tracer) run() {
 		payload, err := t.encodeOTLP([]Span{span})
 		if err != nil {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 			continue
 		}
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, t.endpoint+"/v1/traces", bytes.NewReader(payload))
 		if err != nil {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := t.httpClient.Do(req)
 		if err != nil {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 			continue
 		}
 		_ = resp.Body.Close()
@@ -196,6 +200,7 @@ func (t *Tracer) run() {
 			t.exported.Add(1)
 		} else {
 			t.dropped.Add(1)
+			globalOTLPExportFailed.Add(1)
 		}
 	}
 }
